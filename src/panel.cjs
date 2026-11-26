@@ -9,6 +9,12 @@ const { functionReference, makeAsset, assetPath } = require('./core/storage.cjs'
 
 const { assetPattern, draftPattern, parseMarkdown, renderMarkdown } = require('./markdown.cjs');
 
+function sameSnapshot(left, right) {
+  return left && right && left.revision === right.revision &&
+    left.source.file === right.source.file && left.source.state === right.source.state &&
+    left.source.sourceRevision === right.source.sourceRevision;
+}
+
 class NotePanel {
   constructor(context, workspace, controller, surface) {
     this.workspace = workspace;
@@ -421,25 +427,36 @@ class NotePanel {
 
   async refresh() {
     if (this.disposed || !this.main) return;
+    let updated = false;
     for (const draft of this.openDrafts()) {
       if (!draft.note) continue;
       try {
         const latest = await this.workspace.get(refOf(draft.note));
-        if (this.dirty(draft)) {
-          if (latest.revision !== draft.note.revision) {
+        const same = sameSnapshot(draft.note, latest);
+        if (!this.dirty(draft)) {
+          if (!same || draft.conflict || draft.sourceConflict) { this.adopt(draft, latest); updated = true; }
+        } else if (latest.revision !== draft.note.revision) {
+          if (!sameSnapshot(draft.conflict?.latest, latest)) {
             draft.conflict = { latest, reason: '磁盘版本已变化，当前草稿可以并排对比后手动合并。' };
-          } else if (latest.source.sourceRevision !== draft.note.source.sourceRevision) {
-            draft.note = latest;
-            if (['review', 'missing'].includes(latest.source.state)) draft.sourceConflict = '关联源码变了，请复核当前位置。';
+            updated = true;
           }
-        } else this.adopt(draft, latest);
+        } else {
+          if (draft.conflict) { draft.conflict = undefined; updated = true; }
+          if (!same) {
+            draft.note = latest;
+            draft.sourceConflict = ['review', 'missing'].includes(latest.source.state) ? '关联源码变了，请复核当前位置。' : undefined;
+            updated = true;
+          } else if (draft.sourceConflict && ['ok', 'moved'].includes(latest.source.state)) {
+            draft.sourceConflict = undefined;
+            updated = true;
+          }
+        }
       } catch (error) {
-        if (error.code === 'LIBRARY_UNAVAILABLE' || error.code === 'NOTE_NOT_FOUND') {
-          draft.sourceConflict = error.message;
-        } else throw error;
+        if (error.code !== 'LIBRARY_UNAVAILABLE' && error.code !== 'NOTE_NOT_FOUND') throw error;
+        if (draft.sourceConflict !== error.message) { draft.sourceConflict = error.message; updated = true; }
       }
     }
-    await this.state();
+    if (updated) await this.state();
   }
 
   async handle(message) {

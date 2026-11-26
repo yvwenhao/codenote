@@ -32,6 +32,8 @@ async function run() {
   assert.equal(tail.line, 2);
   assert.equal(tail.tail, document.lineAt(2).text.length);
   assert.match(tail.text, /fcntl\(fd, F_GETFD\);$/);
+  assert.equal(controller.desktop.painted?.endpoint.line, 2);
+  assert.equal(controller.desktop.painted?.endpoint.tail, document.lineAt(2).text.length);
 
   const found = await workspace.resolveFunction(file.fsPath, { name: 'fcntl', line: 3 });
   const fn = await workspace.ensureFunction(found.candidates[0], { libraryRoot: '.', body: '# fcntl\n\n通用函数资料。' });
@@ -55,6 +57,12 @@ async function run() {
   await panel.handle({ type: 'save', key: panel.main.key });
   const saved = panel.main.note;
   assert.match(saved.body, /^# 两行选区/);
+  const startingPaint = controller.desktop.painted;
+  for (let i = 0; i < 24; i++) {
+    controller.desktop.select(entry.key);
+    await panel.handle({ type: 'mode', key: panel.main.key, mode: i % 2 ? 'read' : 'edit' });
+  }
+  assert.equal(controller.desktop.painted, startingPaint, 'repeat clicks keep the existing native decorations');
   const lenses = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', file, 10);
   assert.ok(lenses.some((lens) => lens.command?.title.includes('两行选区')));
   assert.match(await panel.render(panel.main), /<img src="data:image\/png;base64,/);

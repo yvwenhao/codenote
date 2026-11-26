@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
 const { NotePanel } = require('./panel.cjs');
 const { refOf, refKey } = require('./core/workspace.cjs');
-const { normalize, hash, linesOf, CodeNoteError } = require('./core/anchors.cjs');
+const { normalize, hash, linesOf, locate } = require('./core/anchors.cjs');
 
 const point = (line, character) => ({ line, character });
 const editorRange = (range) => new vscode.Range(
@@ -34,7 +34,9 @@ class DesktopNotes {
     this.controller = controller;
     this.cards = new Map();
     this.active = undefined;
-    this.markVersion = 0;
+    this.timer = undefined;
+    this.painted = undefined;
+    this.disposed = false;
     this.documents = new WeakMap();
     this.highlight = vscode.window.createTextEditorDecorationType({
       backgroundColor: new vscode.ThemeColor('editor.rangeHighlightBackground'),
@@ -44,8 +46,9 @@ class DesktopNotes {
       rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
       after: {
         contentText: '←',
-        color: new vscode.ThemeColor('editorLink.activeForeground'),
-        margin: '0 0 0 .32em'
+        color: new vscode.ThemeColor('editorInfo.foreground'),
+        fontWeight: '600',
+        margin: '0 0 0 .42em'
       }
     });
   }
@@ -60,7 +63,8 @@ class DesktopNotes {
   }
 
   async open(workspace, request, presentation) {
-    if (vscode.env.uiKind !== vscode.UIKind.Desktop) return false;
+    if (vscode.env.uiKind !== vscode.UIKind.Desktop || this.disposed) return false;
+    const openingEditor = vscode.window.activeTextEditor;
     const identity = request.note && refKey(refOf(request.note));
     const previous = [...this.cards.values()].find((item) =>
       item.workspace.root === workspace.root && identity && item.panel.main?.note && refKey(refOf(item.panel.main.note)) === identity);
@@ -89,59 +93,78 @@ class DesktopNotes {
       entry = { key, workspace, panel: new NotePanel(this.controller.context, workspace, this.controller, surface) };
       this.cards.set(key, entry);
     }
-    if (presentation) entry.presentation = presentation;
+    entry.presentation = presentation;
+    entry.editor = openingEditor;
     await entry.panel.open(request);
-    await this.select(key);
+    this.select(key);
     return true;
   }
 
   clearDecorations() {
-    for (const editor of vscode.window.visibleTextEditors) {
-      editor.setDecorations(this.highlight, []);
-      editor.setDecorations(this.arrow, []);
-    }
+    const editor = this.painted?.editor;
+    this.painted = undefined;
+    if (!editor || !vscode.window.visibleTextEditors.includes(editor)) return;
+    editor.setDecorations(this.highlight, []);
+    editor.setDecorations(this.arrow, []);
   }
 
-  async paint() {
-    const current = this.active && this.cards.get(this.active);
-    const generation = ++this.markVersion;
-    let target;
-    let endpoint;
-    if (current?.panel.main) {
-      const editor = vscode.window.activeTextEditor;
-      if (editor) {
-        const location = current.panel.location(current.panel.main);
-        const candidates = [location, current.presentation];
-        let source = this.documents.get(editor.document);
-        if (source?.version !== editor.document.version) {
-          const text = normalize(editor.document.getText());
-          source = { text, revision: hash(text), version: editor.document.version };
-          this.documents.set(editor.document, source);
-        }
-        target = candidates.find((candidate) => candidate?.range &&
-          path.relative(path.resolve(current.workspace.root, candidate.file), editor.document.uri.fsPath) === '' &&
-          candidate.sourceRevision === source.revision);
-        if (target) endpoint = codeTail(source.text, target.range);
-      }
-    }
-    if (generation !== this.markVersion) return;
-    this.clearDecorations();
-    const editor = vscode.window.activeTextEditor;
-    if (editor && target && endpoint) {
-      editor.setDecorations(this.highlight, [editorRange(target.range)]);
-      editor.setDecorations(this.arrow, [{ range: editorRange(endpoint.range), hoverMessage: 'CodeNote 笔记关联位置' }]);
-    }
-    if (current) {
-      await this.send('anchor', { key: current.key, text: endpoint?.text ?? null }).catch(() => {});
-    }
+  schedulePaint() {
+    if (this.disposed || this.timer || (!this.active && !this.painted)) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.paint();
+    }, 45);
   }
 
-  async select(key) {
+  sourceFor(document) {
+    let source = this.documents.get(document);
+    if (source?.version !== document.version) {
+      const text = normalize(document.getText());
+      source = { text, revision: hash(text), version: document.version };
+      this.documents.set(document, source);
+    }
+    return source;
+  }
+
+  findPlacement(entry) {
+    const draft = entry?.panel.main;
+    if (!draft) return undefined;
+    const note = entry.panel.location(draft);
+    const visible = vscode.window.visibleTextEditors;
+    const editors = new Set([vscode.window.activeTextEditor, entry.editor, ...visible]);
+    const isFile = (editor, candidate) => candidate?.file &&
+      path.relative(path.resolve(entry.workspace.root, candidate.file), editor.document.uri.fsPath) === '';
+    for (const editor of editors) {
+      if (!editor || !visible.includes(editor)) continue;
+      const candidates = [entry.presentation, note].filter((candidate) => isFile(editor, candidate));
+      if (!candidates.length) continue;
+      const source = this.sourceFor(editor.document);
+      const verified = candidates.find((candidate) => candidate.range && candidate.sourceRevision === source.revision);
+      const fallback = !verified && draft.note?.anchor && isFile(editor, note) ? locate(draft.note.anchor, source.text) : undefined;
+      const range = verified?.range ?? fallback?.range;
+      if (!range) continue;
+      const endpoint = codeTail(source.text, range);
+      if (endpoint) return { editor, range, endpoint };
+    }
+    return undefined;
+  }
+
+  paint() {
+    if (this.disposed) return;
+    const next = this.findPlacement(this.cards.get(this.active));
+    if (!next) { this.clearDecorations(); return; }
+    const signature = JSON.stringify([next.range, next.endpoint.range]);
+    if (this.painted?.editor === next.editor && this.painted.signature === signature) return;
+    if (this.painted?.editor !== next.editor) this.clearDecorations();
+    next.editor.setDecorations(this.highlight, [editorRange(next.range)]);
+    next.editor.setDecorations(this.arrow, [{ range: editorRange(next.endpoint.range), hoverMessage: 'CodeNote 笔记关联位置' }]);
+    this.painted = { ...next, signature };
+  }
+
+  select(key) {
     if (!this.cards.has(key)) return;
-    const previous = this.active;
     this.active = key;
-    if (previous && previous !== key) void this.send('anchor', { key: previous, text: null }).catch(() => {});
-    await this.paint();
+    this.paint();
   }
 
   async close(key) {
@@ -152,7 +175,7 @@ class DesktopNotes {
     await this.send('close', { key }).catch(() => {});
     if (this.active === key) {
       this.active = undefined;
-      this.clearDecorations();
+      if (!this.disposed) this.clearDecorations();
     }
   }
 
@@ -185,26 +208,45 @@ class DesktopNotes {
       }
       return this.close(entry.key);
     }
+    const closing = message?.type === 'request-close';
+    if (closing && entry.closeQueued) return;
+    if (closing) entry.closeQueued = true;
     entry.panel.queue = entry.panel.queue.then(async () => {
-      if (message?.type === 'request-close') return this.requestClose(entry);
+      if (entry.panel.disposed) return;
+      if (closing) return this.requestClose(entry);
       if (message?.type === 'open-ref-note') {
         const note = await entry.workspace.get(message);
         return this.controller.openNote(entry.workspace, note);
       }
       await entry.panel.handle(message);
-      if (message?.type === 'locate' || message?.type === 'rebind' || message?.type === 'save') await this.paint();
-    }).catch((error) => entry.panel.report(error));
+      if (message?.type === 'rebind') entry.presentation = undefined;
+      if (['locate', 'rebind', 'save'].includes(message?.type)) this.schedulePaint();
+    }).catch((error) => entry.panel.report(error)).finally(() => {
+      if (closing) entry.closeQueued = false;
+    });
     return entry.panel.queue;
   }
 
   refresh() {
-    for (const { panel } of this.cards.values()) {
-      panel.queue = panel.queue.then(() => panel.refresh()).catch((error) => panel.report(error));
+    const pending = [];
+    for (const entry of this.cards.values()) {
+      if (!entry.refreshQueued) {
+        entry.refreshQueued = true;
+        const { panel } = entry;
+        panel.queue = panel.queue.then(() => {
+          entry.refreshQueued = false;
+          return panel.refresh();
+        }).catch((error) => panel.report(error)).finally(() => this.schedulePaint());
+      }
+      pending.push(entry.panel.queue);
     }
-    return Promise.all([...this.cards.values()].map(({ panel }) => panel.queue)).then(() => this.paint());
+    return Promise.all(pending);
   }
 
   dispose() {
+    this.disposed = true;
+    clearTimeout(this.timer);
+    this.clearDecorations();
     for (const key of this.cards.keys()) void this.close(key);
     this.highlight.dispose();
     this.arrow.dispose();

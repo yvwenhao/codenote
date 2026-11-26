@@ -246,6 +246,9 @@
   function draw() {
     if (!state?.main) return;
     const focus = document.activeElement?.dataset?.key;
+    const sameNote = host.dataset.noteKey === state.main.key;
+    const scrollTop = sameNote ? host.scrollTop : 0;
+    const showConfirmation = state.confirmation && host.dataset.confirmationKey !== state.confirmation.key;
     for (const [key, field] of editors) cursor(field, key);
     editors.clear();
     const main = drawEditor(state.main);
@@ -257,7 +260,10 @@
       inlineSection(main, unavailable.marker, missing);
     }
     host.replaceChildren(main);
-    if (state.confirmation) host.append(deletionView(state.confirmation));
+    host.dataset.noteKey = state.main.key;
+    host.dataset.confirmationKey = state.confirmation?.key ?? '';
+    if (state.confirmation) host.prepend(deletionView(state.confirmation));
+    host.scrollTop = showConfirmation ? 0 : scrollTop;
     const newField = focus && editors.get(focus);
     if (newField) {
       const position = positions.get(focus);

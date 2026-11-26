@@ -8,8 +8,6 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
-using System.Windows.Automation;
-using System.Windows.Automation.Text;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -43,10 +41,8 @@ namespace CodeNoteWindows {
         private readonly HashSet<uint> codeProcesses;
         private readonly Dictionary<string, NoteWindow> notes = new Dictionary<string, NoteWindow>();
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 48 * 1024 * 1024 };
-        private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 180 };
-        private readonly LineWindow connector = new LineWindow();
+        private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 250 };
         private NoteWindow current;
-        private bool sampling;
         private bool quitting;
 
         public FloatHost(string assets, string profile, SynchronizationContext dispatcher, uint codeProcess) {
@@ -55,7 +51,6 @@ namespace CodeNoteWindows {
             this.dispatcher = dispatcher;
             this.codeProcesses = Native.CodeAncestors(codeProcess);
             timer.Tick += Tick;
-            timer.Start();
             var input = new Thread(ReadInput);
             input.IsBackground = true;
             input.Start();
@@ -105,10 +100,7 @@ namespace CodeNoteWindows {
                 notes.Remove(key);
                 if (current == note) current = null;
                 note.CloseCommitted();
-                connector.Hide();
-            } else if (action == "anchor") {
-                note.AnchorText = GetString(message, "text");
-                connector.Hide();
+                if (notes.Count == 0) timer.Stop();
             } else if (action == "update") {
                 object value;
                 if (message.TryGetValue("message", out value)) note.Post(json.Serialize(value));
@@ -139,6 +131,7 @@ namespace CodeNoteWindows {
             if (target == IntPtr.Zero) target = Native.FindCodeWindow(codeProcesses, sourceTitle);
             var window = new NoteWindow(this, key, title ?? "笔记", theme ?? "dark", target, sourceTitle, assets, profile, notes.Count);
             notes.Add(key, window);
+            timer.Start();
             current = window;
             try {
                 await window.LoadApp();
@@ -147,6 +140,7 @@ namespace CodeNoteWindows {
                 Write(new { type = "ready", key = key });
             } catch (Exception error) {
                 notes.Remove(key);
+                if (notes.Count == 0) timer.Stop();
                 if (current == window) current = null;
                 window.CloseCommitted();
                 Write(new { type = "open-error", key = key, error = error.Message });
@@ -154,8 +148,8 @@ namespace CodeNoteWindows {
         }
 
         public void ActivateNote(NoteWindow selected) {
+            if (current == selected) return;
             current = selected;
-            connector.Hide();
             Message(selected.Key, new { type = "selected" });
         }
 
@@ -168,55 +162,33 @@ namespace CodeNoteWindows {
             return false;
         }
 
-        private async void Tick(object sender, EventArgs e) {
-            if (quitting) return;
-            foreach (var note in new List<NoteWindow>(notes.Values)) {
-                if (note.OwnerCode == IntPtr.Zero) {
-                    var owner = Native.CodeWindow(Native.Foreground(), codeProcesses);
-                    if (owner == IntPtr.Zero) owner = Native.FindCodeWindow(codeProcesses, note.SourceTitle);
-                    if (owner != IntPtr.Zero) note.Attach(owner);
+        private void Tick(object sender, EventArgs e) {
+            if (quitting || notes.Count == 0) return;
+            IntPtr foreground = Native.Root(Native.Foreground());
+            IntPtr activeCode = Native.CodeWindow(foreground, codeProcesses);
+            IntPtr activeGroup = activeCode;
+            if (activeGroup == IntPtr.Zero) {
+                foreach (var note in notes.Values) {
+                    if (!note.IsHandleCreated || !Native.SameWindow(foreground, note.Handle)) continue;
+                    activeGroup = note.OwnerCode;
+                    break;
                 }
-                if (note.OwnerCode == IntPtr.Zero) continue;
-                if (!Native.IsWindow(note.OwnerCode)) {
-                    Message(note.Key, new { type = "request-close" });
-                    if (note.Visible) note.Hide();
-                    continue;
-                }
-                var bounds = Native.Bounds(note.OwnerCode);
-                note.Follow(bounds);
-                bool display = note.Ready && ForegroundGroup(note.OwnerCode) && !Native.IsIconic(note.OwnerCode);
+            }
+            foreach (var note in notes.Values) {
+                if (note.OwnerCode != IntPtr.Zero && !Native.IsWindow(note.OwnerCode)) note.Detach();
+                if (note.OwnerCode == IntPtr.Zero && activeCode != IntPtr.Zero) note.Attach(activeCode);
+                bool attached = note.OwnerCode != IntPtr.Zero;
+                bool display = note.Ready && (!attached || (activeGroup == note.OwnerCode && !Native.IsIconic(note.OwnerCode)));
+                if (display && attached) note.Follow(Native.Bounds(note.OwnerCode));
                 if (display && !note.Visible) note.Show();
                 else if (!display && note.Visible) note.Hide();
             }
-            NoteWindow target = current;
-            if (target == null || target.OwnerCode == IntPtr.Zero || !target.Visible || string.IsNullOrWhiteSpace(target.AnchorText)) {
-                connector.Hide();
-                return;
-            }
-            if (sampling) return;
-            sampling = true;
-            try {
-                string needle = target.AnchorText;
-                Rectangle codeBounds = Native.Bounds(target.OwnerCode);
-                var report = await Task.Run(() => Native.VisibleLineTail(target.OwnerCode, needle, codeBounds));
-                if (quitting || target != current || target.IsDisposed || !target.Visible || needle != target.AnchorText) return;
-                var now = Native.Bounds(target.OwnerCode);
-                if (now != codeBounds || !report.HasValue) { connector.Hide(); return; }
-                var tail = report.Value.Tail;
-                // A leader is drawn only in the blank area to the right of the verified line, inside its pane.
-                int from = (int)Math.Ceiling(tail.Right + tail.Height * .85) + 5;
-                int to = target.Left;
-                int y = (int)Math.Round(tail.Top + tail.Height / 2);
-                if (to <= from + 4 || y <= target.Top + 6 || y >= target.Bottom - 6 || to > Math.Min(now.Right, report.Value.PaneRight)) connector.Hide();
-                else connector.Connect(from, to, y);
-            } finally { sampling = false; }
         }
 
         private void Quit() {
             if (quitting) return;
             quitting = true;
             timer.Stop();
-            connector.Close();
             foreach (var note in notes.Values) note.CloseCommitted();
             notes.Clear();
             ExitThread();
@@ -235,7 +207,6 @@ namespace CodeNoteWindows {
         public readonly string Key;
         public IntPtr OwnerCode { get; private set; }
         public readonly string SourceTitle;
-        public string AnchorText;
         public bool Ready;
 
         public NoteWindow(FloatHost host, string key, string title, string theme, IntPtr owner, string sourceTitle, string assets, string profile, int index) {
@@ -255,7 +226,8 @@ namespace CodeNoteWindows {
             MaximizeBox = false;
             StartPosition = FormStartPosition.Manual;
             MinimumSize = new Size(290, 200);
-            Size = new Size(470, 446);
+            Size = new Size(510, 460);
+            BackColor = this.theme == "light" ? Color.White : Color.FromArgb(29, 31, 34);
             var work = (owner == IntPtr.Zero ? Screen.FromPoint(Cursor.Position) : Screen.FromHandle(owner)).WorkingArea;
             if (editorBounds.IsEmpty) editorBounds = work;
             var x = Math.Max(work.Left, Math.Min(work.Right - Width, editorBounds.Right - Width - 28 - index * 24));
@@ -267,6 +239,11 @@ namespace CodeNoteWindows {
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override void OnHandleCreated(EventArgs e) {
+            base.OnHandleCreated(e);
+            Native.UseDarkCaption(Handle, theme == "dark");
+        }
 
         public async Task LoadApp() {
             var viewHandle = view.Handle;
@@ -312,6 +289,12 @@ namespace CodeNoteWindows {
             TopMost = true;
         }
 
+        public void Detach() {
+            OwnerCode = IntPtr.Zero;
+            editorBounds = Rectangle.Empty;
+            TopMost = false;
+        }
+
         public void Follow(Rectangle bounds) {
             if (bounds.IsEmpty) return;
             if (!editorBounds.IsEmpty && editorBounds.Location != bounds.Location) {
@@ -337,41 +320,6 @@ namespace CodeNoteWindows {
         public void CloseCommitted() {
             closing = true;
             Close();
-        }
-    }
-
-    internal sealed class LineWindow : Form {
-        public LineWindow() {
-            FormBorderStyle = FormBorderStyle.None;
-            ShowInTaskbar = false;
-            TopMost = true;
-            BackColor = Color.Magenta;
-            TransparencyKey = Color.Magenta;
-            StartPosition = FormStartPosition.Manual;
-        }
-
-        protected override bool ShowWithoutActivation { get { return true; } }
-        protected override CreateParams CreateParams {
-            get {
-                var parameters = base.CreateParams;
-                parameters.ExStyle |= 0x00000020 | 0x08000000 | 0x00000080;
-                return parameters;
-            }
-        }
-        protected override void WndProc(ref Message message) {
-            if (message.Msg == 0x84) { message.Result = new IntPtr(-1); return; }
-            base.WndProc(ref message);
-        }
-        protected override void OnPaint(PaintEventArgs e) {
-            base.OnPaint(e);
-            using (var pen = new Pen(Color.FromArgb(100, 174, 230), 1.2f)) {
-                e.Graphics.DrawLine(pen, 0, 2, ClientSize.Width, 2);
-            }
-        }
-        public void Connect(int from, int to, int y) {
-            var requested = new Rectangle(from, y - 2, to - from, 5);
-            if (Bounds != requested) Bounds = requested;
-            if (!Visible) Show();
         }
     }
 
@@ -430,7 +378,7 @@ namespace CodeNoteWindows {
 
         public static IntPtr Foreground() { return GetForegroundWindow(); }
 
-        private static IntPtr Root(IntPtr hwnd) {
+        public static IntPtr Root(IntPtr hwnd) {
             if (hwnd == IntPtr.Zero) return hwnd;
             IntPtr root = GetAncestor(hwnd, 2);
             return root == IntPtr.Zero ? hwnd : root;
@@ -473,47 +421,11 @@ namespace CodeNoteWindows {
             return GetWindowRect(hwnd, out rect) ? Rectangle.FromLTRB(rect.left, rect.top, rect.right, rect.bottom) : Rectangle.Empty;
         }
 
-        internal struct LineTarget {
-            public readonly System.Windows.Rect Tail;
-            public readonly double PaneRight;
-            public LineTarget(System.Windows.Rect tail, double paneRight) { Tail = tail; PaneRight = paneRight; }
-        }
+        [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
-        public static LineTarget? VisibleLineTail(IntPtr hwnd, string text, Rectangle bounds) {
-            try {
-                AutomationElement editor = AutomationElement.FromHandle(hwnd);
-                if (editor == null) return null;
-                var textProviders = new AndCondition(
-                    new PropertyCondition(AutomationElement.IsTextPatternAvailableProperty, true),
-                    new OrCondition(
-                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
-                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document)));
-                var controls = editor.FindAll(TreeScope.Descendants, textProviders);
-                var candidates = new List<LineTarget>();
-                foreach (AutomationElement control in controls) {
-                    object provider;
-                    if (control.Current.IsOffscreen || !control.TryGetCurrentPattern(TextPattern.Pattern, out provider)) continue;
-                    foreach (var visible in ((TextPattern)provider).GetVisibleRanges()) {
-                        var found = visible.FindText(text, false, false);
-                        if (found == null) continue;
-                        var entire = found.Clone();
-                        entire.ExpandToEnclosingUnit(TextUnit.Line);
-                        if (entire.GetText(text.Length + 64).Trim() != text) continue;
-                        var remaining = visible.Clone();
-                        remaining.MoveEndpointByRange(TextPatternRangeEndpoint.Start, found, TextPatternRangeEndpoint.End);
-                        if (remaining.FindText(text, false, false) != null) return null;
-                        var rectangles = found.GetBoundingRectangles();
-                        if (rectangles.Length == 0) continue;
-                        var tail = rectangles[rectangles.Length - 1];
-                        if (tail.Width <= 0 || tail.Height <= 0 || tail.Left < bounds.Left || tail.Right > bounds.Right ||
-                            tail.Top < bounds.Top || tail.Bottom > bounds.Bottom) continue;
-                        var pane = control.Current.BoundingRectangle;
-                        if (pane.Right < tail.Right || pane.Left > tail.Left) continue;
-                        if (!candidates.Exists(item => item.Tail == tail)) candidates.Add(new LineTarget(tail, pane.Right));
-                    }
-                }
-                return candidates.Count == 1 ? (LineTarget?)candidates[0] : null;
-            } catch { return null; }
+        public static void UseDarkCaption(IntPtr hwnd, bool dark) {
+            var enabled = dark ? 1 : 0;
+            DwmSetWindowAttribute(hwnd, 20, ref enabled, sizeof(int));
         }
     }
 }

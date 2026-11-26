@@ -37,8 +37,7 @@ async function main() {
   const framework = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319');
   const refs = [
     path.join(framework, 'System.Windows.Forms.dll'), path.join(framework, 'System.Drawing.dll'),
-    path.join(framework, 'System.Web.Extensions.dll'), path.join(framework, 'WPF', 'WindowsBase.dll'),
-    path.join(framework, 'WPF', 'UIAutomationClient.dll'), path.join(framework, 'WPF', 'UIAutomationTypes.dll'),
+    path.join(framework, 'System.Web.Extensions.dll'),
     path.join(managed, 'Microsoft.Web.WebView2.Core.dll'), path.join(managed, 'Microsoft.Web.WebView2.WinForms.dll')
   ];
   run(path.join(framework, 'csc.exe'), ['/nologo', '/target:winexe', '/platform:x64', '/optimize+',

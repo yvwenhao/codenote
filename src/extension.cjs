@@ -63,11 +63,11 @@ class Controller {
       }),
       vscode.window.onDidChangeActiveTextEditor((editor) => {
         this.recordEditor(editor);
-        void this.desktop.paint();
+        this.desktop.schedulePaint();
       }),
-      vscode.window.onDidChangeTextEditorVisibleRanges(() => { if (this.desktop.active) void this.desktop.paint(); }),
+      vscode.window.onDidChangeVisibleTextEditors(() => this.desktop.schedulePaint()),
       vscode.workspace.onDidChangeTextDocument(({ document }) => {
-        if (this.desktop.active && document === vscode.window.activeTextEditor?.document) void this.desktop.paint();
+        if (this.desktop.active && vscode.window.visibleTextEditors.some((editor) => editor.document === document)) this.desktop.schedulePaint();
       }),
       vscode.workspace.onDidChangeWorkspaceFolders(() => this.changed(true)),
       vscode.workspace.onDidSaveTextDocument((doc) => {

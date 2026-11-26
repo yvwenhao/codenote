@@ -2,7 +2,7 @@
   "name": "codenote",
   "displayName": "CodeNote",
   "publisher": "codenote-local",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "license": "UNLICENSED",
   "description": "在 C 源码旁写、引用和复核笔记。支持本地、SSH、CLI 与 MCP。",
   "categories": [
@@ -128,7 +128,7 @@
   },
   "scripts": {
     "build": "node scripts/build.cjs",
-    "test": "node --test test/core.test.cjs test/mcp.test.cjs test/markdown.test.cjs",
+    "test": "node --test test/core.test.cjs test/mcp.test.cjs test/markdown.test.cjs test/desktop-notes.test.cjs",
     "package:vsix": "pnpm build && vsce package --no-dependencies",
     "test:extension": "node scripts/test-extension.cjs",
     "package:windows": "node scripts/package-windows.cjs"
