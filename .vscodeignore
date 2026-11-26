@@ -1,0 +1,8 @@
+**
+!package.json
+!README.md
+!dist/extension.cjs
+!dist/extension.cjs.LEGAL.txt
+!dist/wasm/**
+!media/**
+!dist/reader/**

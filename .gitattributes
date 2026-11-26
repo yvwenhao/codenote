@@ -1,0 +1,2 @@
+/bin/codenote text eol=lf
+/bin/codenote.cmd text eol=crlf

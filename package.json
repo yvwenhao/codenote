@@ -1,0 +1,178 @@
+{
+  "name": "codenote",
+  "displayName": "CodeNote",
+  "publisher": "codenote-local",
+  "version": "0.2.0",
+  "license": "UNLICENSED",
+  "description": "在 C 源码旁写、引用和复核笔记。支持本地、SSH、CLI 与 MCP。",
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.cjs",
+  "engines": {
+    "vscode": "^1.100.0",
+    "node": ">=20.19.0"
+  },
+  "bin": {
+    "codenote": "./dist/cli.cjs"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "codenote.init",
+        "title": "初始化 CodeNote 库",
+        "category": "CodeNote"
+      },
+      {
+        "command": "codenote.range",
+        "title": "添加或打开选区笔记",
+        "category": "CodeNote"
+      },
+      {
+        "command": "codenote.function",
+        "title": "添加或查看函数笔记",
+        "category": "CodeNote"
+      },
+      {
+        "command": "codenote.browse",
+        "title": "查看笔记库",
+        "category": "CodeNote"
+      },
+      {
+        "command": "codenote.review",
+        "title": "查看待复核笔记",
+        "category": "CodeNote"
+      },
+      {
+        "command": "codenote.open",
+        "title": "打开笔记",
+        "category": "CodeNote"
+      },
+      {
+        "command": "codenote.refresh",
+        "title": "刷新笔记库",
+        "category": "CodeNote"
+      },
+      {
+        "command": "codenote.reader",
+        "title": "打开源码阅读视图",
+        "category": "CodeNote"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "codenote.init",
+          "when": "explorerResourceIsFolder",
+          "group": "navigation@30"
+        },
+        {
+          "command": "codenote.reader",
+          "when": "resourceExtname == .c || resourceExtname == .h",
+          "group": "navigation@29"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "codenote.range",
+          "when": "(resourceExtname == .c || resourceExtname == .h) && editorHasSelection",
+          "group": "navigation@30"
+        },
+        {
+          "command": "codenote.function",
+          "when": "(resourceExtname == .c || resourceExtname == .h)",
+          "group": "navigation@31"
+        },
+        {
+          "command": "codenote.reader",
+          "when": "resourceExtname == .c || resourceExtname == .h",
+          "group": "navigation@29"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "codenote.refresh",
+          "when": "view == codenote.notes",
+          "group": "navigation"
+        },
+        {
+          "command": "codenote.review",
+          "when": "view == codenote.notes",
+          "group": "navigation"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "codenote",
+          "title": "CodeNote",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "codenote": [
+        {
+          "id": "codenote.notes",
+          "name": "笔记库"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "codenote.notes",
+        "contents": "从 C 代码选区或函数开始写笔记。\n[初始化 CodeNote 库](command:codenote.init)"
+      }
+    ],
+    "customEditors": [
+      {
+        "viewType": "codenote.reader",
+        "displayName": "CodeNote 源码阅读",
+        "selector": [
+          {
+            "filenamePattern": "*.c"
+          },
+          {
+            "filenamePattern": "*.h"
+          }
+        ],
+        "priority": "option"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "node scripts/build.cjs",
+    "test": "node --test test/core.test.cjs test/mcp.test.cjs",
+    "package:vsix": "pnpm build && vsce package --no-dependencies",
+    "test:extension": "node scripts/test-extension.cjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "markdown-it": "15.0.3",
+    "proper-lockfile": "4.1.2",
+    "tree-sitter-c": "0.24.1",
+    "web-tree-sitter": "0.27.2",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "monaco-editor": "0.58.0"
+  }
+}
