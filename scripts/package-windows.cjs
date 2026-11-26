@@ -40,15 +40,24 @@ async function main() {
     path.join(framework, 'System.Web.Extensions.dll'),
     path.join(managed, 'Microsoft.Web.WebView2.Core.dll'), path.join(managed, 'Microsoft.Web.WebView2.WinForms.dll')
   ];
-  run(path.join(framework, 'csc.exe'), ['/nologo', '/target:winexe', '/platform:x64', '/optimize+',
+  const nativeSources = [path.join(root, 'desktop', 'NativeHost.cs'), path.join(root, 'desktop', 'CodeConnector.cs')];
+  const compiler = path.join(framework, 'csc.exe');
+  run(compiler, ['/nologo', '/target:winexe', '/platform:x64', '/optimize+',
     '/win32manifest:' + path.join(root, 'desktop', 'float.manifest'),
     '/out:' + path.join(native, 'CodeNote.Float.exe'),
-    ...refs.map((file) => '/reference:' + file), path.join(root, 'desktop', 'NativeHost.cs'), path.join(root, 'desktop', 'CodeConnector.cs')]);
+    ...refs.map((file) => '/reference:' + file), ...nativeSources]);
   for (const name of ['Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll']) {
     await fs.copyFile(path.join(managed, name), path.join(native, name));
   }
   await fs.copyFile(path.join(sdk, 'runtimes', 'win-x64', 'native', 'WebView2Loader.dll'), path.join(native, 'WebView2Loader.dll'));
   await fs.copyFile(path.join(sdk, 'LICENSE.txt'), path.join(native, 'WebView2-LICENSE.txt'));
+  if (process.argv.includes('--test-connectors')) {
+    const tests = path.join(native, 'CodeNote.ConnectorTests.exe');
+    run(compiler, ['/nologo', '/target:exe', '/platform:x64', '/main:CodeNoteWindows.ConnectorTests', '/out:' + tests,
+      ...refs.map((file) => '/reference:' + file), ...nativeSources, path.join(root, 'test', 'windows-connectors.cs')]);
+    run(tests, []);
+    return;
+  }
   await fs.copyFile(path.join(root, 'desktop', 'extension.cjs'), path.join(stage, 'extension.cjs'));
   for (const [dir, filename] of [['desktop','note.html'],['desktop','desktop-client.js'],['desktop','window.css'],['media','panel.js'],['media','panel.css']]) {
     await fs.copyFile(path.join(root, dir, filename), path.join(media, filename));

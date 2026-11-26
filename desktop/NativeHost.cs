@@ -104,16 +104,15 @@ namespace CodeNoteWindows {
             if (!notes.TryGetValue(key, out note)) return;
             if (action == "close") {
                 notes.Remove(key);
-                if (current == note) { current = null; connector.Reset(); }
+                if (current == note) current = null;
+                connector.Relayout(notes.Values);
                 note.CloseCommitted();
                 if (notes.Count == 0) timer.Stop();
             } else if (action == "anchor") {
                 object visible;
                 note.AnchorVisible = message.TryGetValue("visible", out visible) && visible is bool && (bool)visible;
-                if (current == note) {
-                    if (note.AnchorVisible) connector.RequestSearch();
-                    else connector.Reset();
-                }
+                if (note.AnchorVisible) connector.RequestSearch();
+                else connector.Relayout(notes.Values);
             } else if (action == "update") {
                 object value;
                 if (message.TryGetValue("message", out value)) note.Post(json.Serialize(value));
@@ -153,7 +152,6 @@ namespace CodeNoteWindows {
         private async Task Open(string key, string title, string theme, string sourceTitle, string accent) {
             NoteWindow previous;
             if (notes.TryGetValue(key, out previous)) {
-                if (current != previous) connector.Reset();
                 current = previous;
                 ShowNote(previous);
                 if (previous.Ready) Write(new { type = "ready", key = key });
@@ -188,7 +186,6 @@ namespace CodeNoteWindows {
             window.SizeChanged += NoteLayoutChanged;
             notes.Add(key, window);
             timer.Start();
-            connector.Reset();
             current = window;
             try {
                 ShowNote(window);
@@ -199,6 +196,7 @@ namespace CodeNoteWindows {
                 if (!notes.Remove(key)) return;
                 if (notes.Count == 0) timer.Stop();
                 if (current == window) current = null;
+                connector.Relayout(notes.Values);
                 window.CloseCommitted();
                 Write(new { type = "open-error", key = key, error = error.Message });
             }
@@ -206,13 +204,12 @@ namespace CodeNoteWindows {
 
         public void ActivateNote(NoteWindow selected) {
             if (current == selected) return;
-            connector.Reset();
             current = selected;
             Message(selected.Key, new { type = "selected" });
         }
 
         private void NoteLayoutChanged(object sender, EventArgs e) {
-            if (sender == current && current.AnchorVisible) connector.RequestSearch();
+            connector.RequestSearch();
             connector.Relayout(notes.Values);
         }
 
@@ -246,7 +243,7 @@ namespace CodeNoteWindows {
                 if (display && !note.Visible) note.Show();
                 else if (!display && note.Visible) note.Hide();
             }
-            connector.Tick(current, notes.Values);
+            connector.Tick(activeGroup, notes.Values);
         }
 
         private void Quit() {

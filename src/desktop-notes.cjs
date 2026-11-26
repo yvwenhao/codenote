@@ -197,7 +197,7 @@ class DesktopNotes {
         } else continue;
       }
       entry.placement = next;
-      if (entry.key === this.active && (previous || next)) this.scheduleAnchor();
+      if (previous || next) this.scheduleAnchor();
     }
     const next = this.cards.get(this.active)?.placement;
     if (!next) { this.clearDecorations(); return; }
@@ -208,20 +208,22 @@ class DesktopNotes {
   }
 
   scheduleAnchor(editor) {
-    const entry = this.cards.get(this.active);
-    if (this.disposed || !entry || (editor && entry.placement?.editor !== editor)) return;
+    if (this.disposed || !this.cards.size || (editor && ![...this.cards.values()].some((entry) => entry.placement?.editor === editor))) return;
     clearTimeout(this.anchorTimer);
     this.anchorTimer = setTimeout(() => {
-      if (this.disposed || this.active !== entry.key) return;
-      const placement = entry.placement;
-      const line = placement?.endpoint.line;
-      const ranges = placement?.editor.visibleRanges ?? [];
-      const visible = ranges.some((range) => line >= range.start.line && line <= range.end.line);
-      const signature = visible ? JSON.stringify([placement.signature, ranges.map((range) => [range.start.line, range.end.line])]) : '';
-      if (entry.anchorSignature === signature && entry.anchorEditor === placement?.editor) return;
-      entry.anchorSignature = signature;
-      entry.anchorEditor = placement?.editor;
-      void this.send('anchor', { key: entry.key, visible }).catch(() => { entry.anchorSignature = undefined; });
+      if (this.disposed) return;
+      for (const entry of this.cards.values()) {
+        if (!entry.panel.main) continue;
+        const placement = entry.placement;
+        const line = placement?.endpoint.line;
+        const ranges = placement?.editor.visibleRanges ?? [];
+        const visible = ranges.some((range) => line >= range.start.line && line <= range.end.line);
+        const signature = visible ? JSON.stringify([placement.signature, ranges.map((range) => [range.start.line, range.end.line])]) : '';
+        if (entry.anchorSignature === signature && entry.anchorEditor === placement?.editor) continue;
+        entry.anchorSignature = signature;
+        entry.anchorEditor = placement?.editor;
+        void this.send('anchor', { key: entry.key, visible }).catch(() => { entry.anchorSignature = undefined; });
+      }
     }, 110);
   }
 

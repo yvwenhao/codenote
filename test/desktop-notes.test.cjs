@@ -110,6 +110,33 @@ test('refresh bursts coalesce while a floating note operation is pending', async
   desktop.dispose();
 });
 
+test('the anchor update includes all visible notes even when only one is selected', async () => {
+  const desktop = new DesktopNotes({});
+  const editor = { visibleRanges: [{ start: { line: 3 }, end: { line: 9 } }] };
+  const sent = [];
+  desktop.send = async (operation, payload) => sent.push([operation, payload]);
+  for (const [key, line] of [['orange', 4], ['blue', 7]]) {
+    desktop.cards.set(key, { key, panel: { main: {} }, placement: { editor, endpoint: { line }, signature: key } });
+  }
+  desktop.active = 'orange';
+  desktop.scheduleAnchor(editor);
+  await new Promise((resolve) => setTimeout(resolve, 170));
+  assert.deepEqual(sent, [
+    ['anchor', { key: 'orange', visible: true }],
+    ['anchor', { key: 'blue', visible: true }]
+  ]);
+  desktop.active = 'blue';
+  editor.visibleRanges = [{ start: { line: 6 }, end: { line: 12 } }];
+  desktop.scheduleAnchor(editor);
+  await new Promise((resolve) => setTimeout(resolve, 170));
+  assert.deepEqual(sent.slice(2), [
+    ['anchor', { key: 'orange', visible: false }],
+    ['anchor', { key: 'blue', visible: true }]
+  ]);
+  desktop.cards.clear();
+  desktop.dispose();
+});
+
 test('the same marker shares a pending window and closing it during startup handles both clicks', async () => {
   const desktop = new DesktopNotes({ context: { extensionUri: 'extension' } });
   desktop.theme = () => 'dark';
