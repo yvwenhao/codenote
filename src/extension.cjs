@@ -39,7 +39,7 @@ class Controller {
       review: () => this.pickNote('review'),
       focusReading: () => this.setFocusReading(true),
       editingMode: () => this.setFocusReading(false),
-      open: (folder, ref) => this.openRef(folder, ref),
+      open: (folder, ref, markerUri) => this.openRef(folder, ref, markerUri),
       refresh: () => this.changed(true)
     };
     for (const [name, handler] of Object.entries(commands)) {
@@ -183,8 +183,13 @@ class Controller {
     await this.panel(workspace).open(request);
   }
 
-  async openNote(workspace, note) {
-    if (note.source.range) await this.reveal(workspace, note.source.file, note.source.range);
+  async openNote(workspace, note, markerUri) {
+    const { file, range } = note.source;
+    const editor = vscode.window.activeTextEditor;
+    const markerIsVisible = range && markerUri && editor?.document.uri.toString() === markerUri.toString() &&
+      path.relative(within(workspace.root, file), editor.document.uri.fsPath) === '' &&
+      editor.visibleRanges.some((visible) => visible.contains(new vscode.Position(range.start.line, range.start.character)));
+    if (range && !markerIsVisible) await this.reveal(workspace, file, range);
     return this.openInWindow(workspace, { note });
   }
 
@@ -329,10 +334,10 @@ class Controller {
     return this.chooseFunction(workspace, found);
   }
 
-  async openRef(folderUri, ref) {
+  async openRef(folderUri, ref, markerUri) {
     const { workspace } = await this.workspaceFor(folderUri);
     const note = await workspace.get(ref);
-    await this.openNote(workspace, note);
+    await this.openNote(workspace, note, markerUri);
     return note;
   }
 
@@ -400,11 +405,13 @@ class Controller {
       const { folder, workspace } = await this.workspaceFor(document.uri);
       const { notes } = await workspace.list({ file: document.uri.fsPath });
       if (token?.isCancellationRequested) return [];
-      return notes.filter((note) => note.source.range).map((note) => new vscode.CodeLens(editorRange(note.source.range), {
+      const lenses = notes.filter((note) => note.source.range).map((note) => new vscode.CodeLens(editorRange(note.source.range), {
         title: '$(note) ' + note.title + ' · ' + (note.library.root === '.' ? '工作区库' : note.library.root),
         tooltip: '打开 CodeNote 笔记',
-        command: 'codenote.open', arguments: [folder.uri, refOf(note)]
+        command: 'codenote.open', arguments: [folder.uri, refOf(note), document.uri]
       }));
+      if (lenses.length) this.desktop.prepare();
+      return lenses;
     } catch { return []; }
   }
 

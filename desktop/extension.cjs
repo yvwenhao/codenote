@@ -62,7 +62,8 @@ class WindowsHost {
       pending.resolve(data.type === 'ready');
       return;
     }
-    if (data.type === 'message' && this.windows.has(data.key) && data.message?.type) {
+    if (data.type === 'message' && data.message?.type &&
+        (this.windows.has(data.key) || (data.message.type === 'request-close' && this.pending.has(data.key)))) {
       void notify(data.key, data.message);
     }
   }
@@ -93,8 +94,20 @@ class WindowsHost {
     });
   }
 
+  prepare() {
+    if (process.platform !== 'win32') return false;
+    this.ensureProcess();
+    return this.send('prepare');
+  }
+
   close(data) {
     this.windows.delete(data.key);
+    const pending = this.pending.get(data.key);
+    if (pending) {
+      clearTimeout(pending.timer);
+      this.pending.delete(data.key);
+      pending.resolve('cancelled');
+    }
     return this.send('close', data);
   }
 
@@ -108,6 +121,7 @@ function activate(context) {
   const host = new WindowsHost(context);
   context.subscriptions.push(
     host,
+    vscode.commands.registerCommand('codenote.windows.prepare', () => host.prepare()),
     vscode.commands.registerCommand('codenote.windows.open', (data) => host.open(data)),
     vscode.commands.registerCommand('codenote.windows.update', (data) => host.send('update', data)),
     vscode.commands.registerCommand('codenote.windows.anchor', (data) => host.send('anchor', data)),

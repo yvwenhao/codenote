@@ -8,6 +8,8 @@ const { normalize, hash, capture, lineRange } = require('../src/core/anchors.cjs
 
 const wire = [];
 const vscode = {
+  env: { uiKind: 1 },
+  UIKind: { Desktop: 1 },
   window: {
     activeTextEditor: undefined,
     visibleTextEditors: [],
@@ -105,6 +107,30 @@ test('refresh bursts coalesce while a floating note operation is pending', async
   await Promise.all([...attempts, ...changesWhileReading]);
   assert.equal(refreshCount, 2, 'changes during a snapshot trigger one additional read');
   desktop.cards.clear();
+  desktop.dispose();
+});
+
+test('the same marker shares a pending window and closing it during startup handles both clicks', async () => {
+  const desktop = new DesktopNotes({ context: { extensionUri: 'extension' } });
+  desktop.theme = () => 'dark';
+  const workspace = { root: path.resolve('project-for-test') };
+  const request = { note: { id: 'note', libraryId: 'library', title: 'example', source: { file: 'qspi.c' } } };
+  let resolveOpen;
+  const events = [];
+  desktop.send = (operation, data) => {
+    events.push([operation, data.key]);
+    if (operation === 'open') return new Promise((resolve) => { resolveOpen = resolve; });
+    if (operation === 'close') resolveOpen('cancelled');
+    return Promise.resolve(true);
+  };
+  const first = desktop.open(workspace, request);
+  const second = desktop.open(workspace, request);
+  assert.equal(desktop.cards.size, 1);
+  const key = [...desktop.cards.keys()][0];
+  await desktop.message({ key, message: { type: 'request-close' } });
+  assert.deepEqual(await Promise.all([first, second]), [true, true]);
+  assert.deepEqual(events, [['open', key], ['close', key]]);
+  assert.equal(desktop.cards.size, 0);
   desktop.dispose();
 });
 

@@ -51,6 +51,12 @@ class DesktopNotes {
     return vscode.commands.executeCommand('codenote.windows.' + operation, payload);
   }
 
+  prepare() {
+    if (this.prepared || this.disposed || vscode.env.uiKind !== vscode.UIKind.Desktop) return;
+    this.prepared = true;
+    void this.send('prepare').catch(() => {});
+  }
+
   theme() {
     const kind = vscode.window.activeColorTheme.kind;
     return kind === vscode.ColorThemeKind.Light || kind === vscode.ColorThemeKind.HighContrastLight ? 'light' : 'dark';
@@ -79,19 +85,14 @@ class DesktopNotes {
     if (vscode.env.uiKind !== vscode.UIKind.Desktop || this.disposed) return false;
     const openingEditor = vscode.window.activeTextEditor;
     const identity = request.note && refKey(refOf(request.note));
-    const previous = [...this.cards.values()].find((item) =>
-      item.workspace.root === workspace.root && identity && item.panel.main?.note && refKey(refOf(item.panel.main.note)) === identity);
-    const key = previous?.key ?? randomUUID();
-    const accent = previous?.accent ?? this.accentIndex();
-    const title = request.note?.title ?? (request.kind === 'function' ? request.target.name + '()' : path.basename(request.file));
-    let available;
-    const sourceTitle = path.basename(vscode.window.activeTextEditor?.document.uri.fsPath ?? presentation?.file ?? request.note?.source.file ?? request.target?.file ?? request.file);
-    try { available = await this.send('open', { key, title, sourceTitle, theme: this.theme(), accent: accents[accent] }); }
-    catch (error) { this.lastOpenError = error.message; return false; }
-    if (!available) { this.lastOpenError = 'Windows companion returned unavailable'; return false; }
-
-    let entry = previous;
+    let entry = identity && [...this.cards.values()].find((item) => {
+      const note = item.panel.main?.note;
+      return item.workspace.root === workspace.root && identity === (note ? refKey(refOf(note)) : item.identity);
+    });
+    if (entry?.opening) return entry.opening;
     if (!entry) {
+      const key = randomUUID();
+      const accent = this.accentIndex();
       const surface = {
         webview: { postMessage: (message) => this.send('update', { key, message }) },
         reveal: () => {},
@@ -104,15 +105,33 @@ class DesktopNotes {
         },
         dispose: () => this.close(key)
       };
-      entry = { key, accent, arrow: this.arrowType(accent), workspace, panel: new NotePanel(this.controller.context, workspace, this.controller, surface) };
+      entry = { key, identity, accent, arrow: this.arrowType(accent), workspace, panel: new NotePanel(this.controller.context, workspace, this.controller, surface) };
       this.cards.set(key, entry);
     }
     entry.presentation = presentation;
     entry.editor = openingEditor;
-    const opening = entry.panel.queue.then(() => entry.panel.open(request));
+    const title = request.note?.title ?? (request.kind === 'function' ? request.target.name + '()' : path.basename(request.file));
+    const sourceTitle = path.basename(openingEditor?.document.uri.fsPath ?? presentation?.file ?? request.note?.source.file ?? request.target?.file ?? request.file);
+    entry.opening = this.showCard(entry, request, { key: entry.key, title, sourceTitle, theme: this.theme(), accent: accents[entry.accent] });
+    try { return await entry.opening; }
+    finally { entry.opening = undefined; }
+  }
+
+  async showCard(entry, request, details) {
+    let available;
+    this.lastOpenError = undefined;
+    try { available = await this.send('open', details); }
+    catch (error) { this.lastOpenError = error.message; }
+    if (available === 'cancelled' || entry.panel.disposed) return true;
+    if (!available) {
+      this.lastOpenError ??= 'Windows companion returned unavailable';
+      if (!entry.panel.main) await this.close(entry.key, false);
+      return false;
+    }
+    const opening = entry.panel.queue.then(() => { if (!entry.panel.disposed) return entry.panel.open(request); });
     entry.panel.queue = opening.catch((error) => entry.panel.report(error));
     await opening;
-    this.select(key);
+    this.select(entry.key);
     return true;
   }
 
@@ -213,17 +232,17 @@ class DesktopNotes {
     this.scheduleAnchor();
   }
 
-  async close(key) {
+  async close(key, notifyWindow = true) {
     const entry = this.cards.get(key);
     if (!entry) return;
     entry.panel.disposed = true;
     this.cards.delete(key);
     entry.arrow?.dispose();
-    await this.send('close', { key }).catch(() => {});
     if (this.active === key) {
       this.active = undefined;
       if (!this.disposed) this.clearDecorations();
     }
+    if (notifyWindow) await this.send('close', { key }).catch(() => {});
   }
 
   async requestClose(entry) {

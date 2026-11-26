@@ -53,7 +53,7 @@ async function main() {
   for (const [dir, filename] of [['desktop','note.html'],['desktop','desktop-client.js'],['desktop','window.css'],['media','panel.js'],['media','panel.css']]) {
     await fs.copyFile(path.join(root, dir, filename), path.join(media, filename));
   }
-  const commands = ['open', 'update', 'anchor', 'close'].map((name) => ({
+  const commands = ['prepare', 'open', 'update', 'anchor', 'close'].map((name) => ({
     command: 'codenote.windows.' + name, title: 'CodeNote Windows ' + name
   }));
   const manifest = {

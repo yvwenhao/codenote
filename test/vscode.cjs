@@ -64,7 +64,13 @@ async function run() {
   }
   assert.equal(controller.desktop.painted, startingPaint, 'repeat clicks keep the existing native decorations');
   const lenses = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', file, 10);
-  assert.ok(lenses.some((lens) => lens.command?.title.includes('两行选区')));
+  const marker = lenses.find((lens) => lens.command?.title.includes('两行选区'))?.command;
+  assert.ok(marker);
+  const caret = new vscode.Selection(0, 0, 0, 0);
+  editor.selection = caret;
+  await vscode.commands.executeCommand(marker.command, ...marker.arguments);
+  assert.ok(editor.selection.isEqual(caret), 'clicking a visible marker preserves the existing source editor selection');
+  assert.deepEqual([...controller.desktop.cards.values()], [entry], 'the same marker raises its existing window');
   assert.match(await panel.render(panel.main), /<img src="data:image\/png;base64,/);
   if (process.env.CODENOTE_PREVIEW_OK) {
     console.log('CODE_NOTE_VISUAL_READY');

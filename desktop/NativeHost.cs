@@ -42,7 +42,10 @@ namespace CodeNoteWindows {
         private readonly Dictionary<string, NoteWindow> notes = new Dictionary<string, NoteWindow>();
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 48 * 1024 * 1024 };
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 250 };
+        private readonly System.Windows.Forms.Timer prepareTimeout = new System.Windows.Forms.Timer { Interval = 20000 };
         private readonly CodeConnector connector = new CodeConnector();
+        private Task<CoreWebView2Environment> environment;
+        private NoteWindow prepared;
         private NoteWindow current;
         private bool quitting;
 
@@ -52,6 +55,7 @@ namespace CodeNoteWindows {
             this.dispatcher = dispatcher;
             this.codeProcesses = Native.CodeAncestors(codeProcess);
             timer.Tick += Tick;
+            prepareTimeout.Tick += delegate { ReleasePrepared(); };
             var input = new Thread(ReadInput);
             input.IsBackground = true;
             input.Start();
@@ -88,6 +92,7 @@ namespace CodeNoteWindows {
             string action = GetString(message, "type");
             string key = GetString(message, "key");
             if (action == "quit") { Quit(); return; }
+            if (action == "prepare") { await Prepare(); return; }
             Guid id;
             if (!Guid.TryParse(key, out id)) return;
 
@@ -115,11 +120,42 @@ namespace CodeNoteWindows {
             }
         }
 
+        private Task<CoreWebView2Environment> EnvironmentForNotes() {
+            if (environment == null || environment.IsFaulted || environment.IsCanceled) {
+                environment = CoreWebView2Environment.CreateAsync(null, profile);
+            }
+            return environment;
+        }
+
+        private async Task Prepare() {
+            if (prepared != null || notes.Count > 0) return;
+            var window = new NoteWindow(this, assets, false);
+            prepared = window;
+            prepareTimeout.Start();
+            try { await window.LoadApp(EnvironmentForNotes()); }
+            catch { if (prepared == window) ReleasePrepared(); }
+        }
+
+        private void ReleasePrepared() {
+            prepareTimeout.Stop();
+            var window = prepared;
+            prepared = null;
+            if (window != null) window.CloseCommitted();
+        }
+
+        private void ShowNote(NoteWindow window) {
+            var owner = window.OwnerCode;
+            if (owner != IntPtr.Zero && (Native.IsIconic(owner) || !ForegroundGroup(owner))) return;
+            if (window.Visible) Native.RaiseNote(window.Handle, window.TopMost);
+            else window.Show();
+        }
+
         private async Task Open(string key, string title, string theme, string sourceTitle, string accent) {
             NoteWindow previous;
             if (notes.TryGetValue(key, out previous)) {
                 if (current != previous) connector.Reset();
                 current = previous;
+                ShowNote(previous);
                 if (previous.Ready) Write(new { type = "ready", key = key });
                 return;
             }
@@ -138,7 +174,16 @@ namespace CodeNoteWindows {
                 if (owners.Count == 1) foreach (var owner in owners) target = owner;
             }
             if (target == IntPtr.Zero) target = Native.FindCodeWindow(codeProcesses, sourceTitle);
-            var window = new NoteWindow(this, key, title ?? "笔记", theme ?? "dark", accent, target, assets, profile, notes.Count);
+            NoteWindow window;
+            if (prepared != null && target != IntPtr.Zero) {
+                prepareTimeout.Stop();
+                window = prepared;
+                prepared = null;
+            } else {
+                ReleasePrepared();
+                window = new NoteWindow(this, assets, target == IntPtr.Zero);
+            }
+            window.Assign(key, title ?? "笔记", theme, accent, target, notes.Count);
             window.LocationChanged += NoteLayoutChanged;
             window.SizeChanged += NoteLayoutChanged;
             notes.Add(key, window);
@@ -146,12 +191,12 @@ namespace CodeNoteWindows {
             connector.Reset();
             current = window;
             try {
-                await window.LoadApp();
+                ShowNote(window);
+                await window.LoadApp(EnvironmentForNotes());
                 if (window.IsDisposed) return;
-                if (target == IntPtr.Zero || ForegroundGroup(target)) window.Show();
                 Write(new { type = "ready", key = key });
             } catch (Exception error) {
-                notes.Remove(key);
+                if (!notes.Remove(key)) return;
                 if (notes.Count == 0) timer.Stop();
                 if (current == window) current = null;
                 window.CloseCommitted();
@@ -196,7 +241,7 @@ namespace CodeNoteWindows {
                 if (note.OwnerCode != IntPtr.Zero && !Native.IsWindow(note.OwnerCode)) note.Detach();
                 if (note.OwnerCode == IntPtr.Zero && activeCode != IntPtr.Zero) note.Attach(activeCode);
                 bool attached = note.OwnerCode != IntPtr.Zero;
-                bool display = note.Ready && (!attached || (activeGroup == note.OwnerCode && !Native.IsIconic(note.OwnerCode)));
+                bool display = !attached || (activeGroup == note.OwnerCode && !Native.IsIconic(note.OwnerCode));
                 if (display && attached) note.Follow(Native.Bounds(note.OwnerCode));
                 if (display && !note.Visible) note.Show();
                 else if (!display && note.Visible) note.Hide();
@@ -208,6 +253,8 @@ namespace CodeNoteWindows {
             if (quitting) return;
             quitting = true;
             timer.Stop();
+            ReleasePrepared();
+            prepareTimeout.Dispose();
             connector.Dispose();
             foreach (var note in notes.Values) note.CloseCommitted();
             notes.Clear();
@@ -218,22 +265,41 @@ namespace CodeNoteWindows {
     internal sealed class NoteWindow : Form {
         private readonly FloatHost host;
         private readonly string assets;
-        private readonly string theme;
-        private readonly string profile;
-        private readonly WebView2 view = new WebView2();
+        private readonly Label loading = new Label { Dock = DockStyle.Fill, Text = "正在载入笔记…", TextAlign = ContentAlignment.MiddleCenter };
+        private WebView2 view;
+        private string theme = "dark";
+        private Task app;
         private Rectangle editorBounds;
         private bool closing;
         private bool askedToClose;
-        public readonly string Key;
+        public string Key { get; private set; }
         public IntPtr OwnerCode { get; private set; }
-        public readonly Color Accent;
+        public Color Accent { get; private set; }
         public bool AnchorVisible;
         public bool Ready;
 
-        public NoteWindow(FloatHost host, string key, string title, string theme, string accent, IntPtr owner, string assets, string profile, int index) {
+        public NoteWindow(FloatHost host, string assets, bool showInTaskbar) {
             this.host = host;
             this.assets = assets;
-            this.profile = profile;
+            Text = "CodeNote";
+            ShowInTaskbar = showInTaskbar;
+            FormBorderStyle = FormBorderStyle.SizableToolWindow;
+            ControlBox = false;
+            MinimizeBox = false;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.Manual;
+            MinimumSize = new Size(290, 200);
+            Size = new Size(510, 460);
+            Padding = new Padding(2);
+            Controls.Add(loading);
+            Accent = Native.NoteAccent(null);
+            ApplyColors();
+            Activated += delegate { if (Key != null) host.ActivateNote(this); };
+            loading.DoubleClick += delegate { RequestClose(); };
+            DoubleClick += delegate { RequestClose(); };
+        }
+
+        public void Assign(string key, string title, string theme, string accent, IntPtr owner, int index) {
             this.theme = theme == "light" ? "light" : "dark";
             Key = key;
             OwnerCode = owner;
@@ -241,24 +307,21 @@ namespace CodeNoteWindows {
             editorBounds = Native.Bounds(owner);
             Text = "CodeNote · " + title;
             TopMost = owner != IntPtr.Zero;
-            ShowInTaskbar = owner == IntPtr.Zero;
-            FormBorderStyle = FormBorderStyle.SizableToolWindow;
-            MinimizeBox = false;
-            MaximizeBox = false;
-            StartPosition = FormStartPosition.Manual;
-            MinimumSize = new Size(290, 200);
-            Size = new Size(510, 460);
-            BackColor = Accent;
-            Padding = new Padding(2);
-            view.DefaultBackgroundColor = this.theme == "light" ? Color.White : Color.FromArgb(32, 33, 35);
+            ApplyColors();
+            if (IsHandleCreated) Native.StyleWindow(Handle, this.theme == "dark", Accent);
+            SendTheme();
             var work = (owner == IntPtr.Zero ? Screen.FromPoint(Cursor.Position) : Screen.FromHandle(owner)).WorkingArea;
             if (editorBounds.IsEmpty) editorBounds = work;
             var x = Math.Max(work.Left, Math.Min(work.Right - Width, editorBounds.Right - Width - 28 - index * 24));
             var y = Math.Max(work.Top, Math.Min(work.Bottom - Height, editorBounds.Top + 72 + index * 38));
             Location = new Point(x, y);
-            view.Dock = DockStyle.Fill;
-            Controls.Add(view);
-            Activated += delegate { host.ActivateNote(this); };
+        }
+
+        private void ApplyColors() {
+            BackColor = Accent;
+            loading.BackColor = theme == "light" ? Color.White : Color.FromArgb(32, 33, 35);
+            if (view != null) view.DefaultBackgroundColor = loading.BackColor;
+            loading.ForeColor = theme == "light" ? Color.FromArgb(85, 93, 102) : Color.FromArgb(174, 183, 192);
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -268,11 +331,19 @@ namespace CodeNoteWindows {
             Native.StyleWindow(Handle, theme == "dark", Accent);
         }
 
-        public async Task LoadApp() {
+        public Task LoadApp(Task<CoreWebView2Environment> environment) {
+            return app ?? (app = InitializeApp(environment));
+        }
+
+        private async Task InitializeApp(Task<CoreWebView2Environment> environment) {
+            var shared = await environment;
+            if (IsDisposed) return;
+            view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = loading.BackColor };
+            Controls.Add(view);
+            loading.BringToFront();
             var viewHandle = view.Handle;
             if (viewHandle == IntPtr.Zero) throw new InvalidOperationException("浮窗窗口无法初始化。");
-            var environment = await CoreWebView2Environment.CreateAsync(null, profile);
-            await view.EnsureCoreWebView2Async(environment);
+            await view.EnsureCoreWebView2Async(shared);
             if (IsDisposed) return;
             var core = view.CoreWebView2;
             core.Settings.AreDevToolsEnabled = false;
@@ -293,14 +364,20 @@ namespace CodeNoteWindows {
                 object type;
                 if (!message.TryGetValue("type", out type)) return;
                 if (type as string == "ready") loaded.TrySetResult(true);
+                else if (Key == null) return;
+                else if (type as string == "rendered") loading.Hide();
+                else if (type as string == "request-close") RequestClose();
                 else if (type as string == "selected") host.ActivateNote(this);
                 else host.Message(Key, message);
             };
             core.Navigate("https://codenote.local/note.html");
             if (await Task.WhenAny(loaded.Task, Task.Delay(7000)) != loaded.Task) throw new TimeoutException("浮窗未能载入。");
+            if (IsDisposed) return;
             Ready = true;
-            core.PostWebMessageAsJson("{\"type\":\"theme\",\"theme\":\"" + theme + "\"}");
+            SendTheme();
         }
+
+        private void SendTheme() { Post("{\"type\":\"theme\",\"theme\":\"" + theme + "\"}"); }
 
         public void Post(string message) {
             if (Ready && !IsDisposed && view.CoreWebView2 != null) view.CoreWebView2.PostWebMessageAsJson(message);
@@ -326,17 +403,27 @@ namespace CodeNoteWindows {
             editorBounds = bounds;
         }
 
-        protected override void OnFormClosing(FormClosingEventArgs e) {
-            if (!closing) {
-                e.Cancel = true;
-                if (!askedToClose) {
-                    askedToClose = true;
-                    host.Message(Key, new { type = "request-close" });
-                    var wait = new System.Windows.Forms.Timer { Interval = 750 };
-                    wait.Tick += delegate { askedToClose = false; wait.Stop(); wait.Dispose(); };
-                    wait.Start();
-                }
+        private void RequestClose() {
+            if (Key == null || closing || askedToClose) return;
+            askedToClose = true;
+            host.Message(Key, new { type = "request-close" });
+            var wait = new System.Windows.Forms.Timer { Interval = 750 };
+            wait.Tick += delegate { askedToClose = false; wait.Stop(); wait.Dispose(); };
+            wait.Start();
+        }
+
+        protected override void WndProc(ref Message message) {
+            const int captionDoubleClick = 0x00a3, caption = 2;
+            if (message.Msg == captionDoubleClick && message.WParam == new IntPtr(caption)) {
+                RequestClose();
+                message.Result = IntPtr.Zero;
+                return;
             }
+            base.WndProc(ref message);
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e) {
+            if (!closing) { e.Cancel = true; RequestClose(); }
             base.OnFormClosing(e);
         }
 
@@ -465,6 +552,11 @@ namespace CodeNoteWindows {
         public static bool PlaceOverlay(IntPtr hwnd, Rectangle bounds) {
             const uint noActivate = 0x10, show = 0x40, noOwnerZOrder = 0x0200;
             return SetWindowPos(hwnd, new IntPtr(-1), bounds.X, bounds.Y, bounds.Width, bounds.Height, noActivate | show | noOwnerZOrder);
+        }
+
+        public static void RaiseNote(IntPtr hwnd, bool topmost) {
+            const uint noSize = 0x1, noMove = 0x2, noActivate = 0x10, noOwnerZOrder = 0x0200;
+            SetWindowPos(hwnd, topmost ? new IntPtr(-1) : IntPtr.Zero, 0, 0, 0, 0, noSize | noMove | noActivate | noOwnerZOrder);
         }
 
         public static void HideOverlay(IntPtr hwnd) { ShowWindow(hwnd, 0); }
