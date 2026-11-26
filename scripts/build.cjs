@@ -2,6 +2,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const esbuild = require('esbuild');
+const { accents, markerSvg } = require('../src/note-markers.cjs');
 
 async function main() {
   const root = path.resolve(__dirname, '..');
@@ -13,7 +14,12 @@ async function main() {
     fs.copyFile(path.join(path.dirname(require.resolve('tree-sitter-c/package.json')), 'tree-sitter-c.wasm'), path.join(wasm, 'tree-sitter-c.wasm'))
   ]);
   const entries = [{ in: 'src/cli.cjs', out: 'cli' }];
-  if (!process.argv.includes('--cli-only')) entries.push({ in: 'src/extension.cjs', out: 'extension' });
+  if (!process.argv.includes('--cli-only')) {
+    entries.push({ in: 'src/extension.cjs', out: 'extension' });
+    const markers = path.join(dist, 'markers');
+    await fs.mkdir(markers, { recursive: true });
+    await Promise.all(accents.map((color, index) => fs.writeFile(path.join(markers, index + '.svg'), markerSvg(color), 'utf8')));
+  }
   await esbuild.build({
     absWorkingDir: root,
     entryPoints: entries,

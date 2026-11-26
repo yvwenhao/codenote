@@ -2,7 +2,7 @@
   "name": "codenote",
   "displayName": "CodeNote",
   "publisher": "codenote-local",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "license": "UNLICENSED",
   "description": "在 C 源码旁写、引用和复核笔记。支持本地、SSH、CLI 与 MCP。",
   "categories": [
@@ -67,6 +67,16 @@
         "command": "codenote.refresh",
         "title": "刷新笔记库",
         "category": "CodeNote"
+      },
+      {
+        "command": "codenote.focusReading",
+        "title": "专注阅读模式",
+        "category": "CodeNote"
+      },
+      {
+        "command": "codenote.editingMode",
+        "title": "编辑模式",
+        "category": "CodeNote"
       }
     ],
     "menus": {
@@ -113,6 +123,10 @@
     },
     "views": {
       "codenote": [
+        {
+          "id": "codenote.mode",
+          "name": "浮窗模式"
+        },
         {
           "id": "codenote.notes",
           "name": "笔记库"

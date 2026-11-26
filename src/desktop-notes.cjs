@@ -7,6 +7,7 @@ const { randomUUID } = require('node:crypto');
 const { NotePanel } = require('./panel.cjs');
 const { refOf, refKey } = require('./core/workspace.cjs');
 const { normalize, hash, linesOf, locate } = require('./core/anchors.cjs');
+const { accents } = require('./note-markers.cjs');
 
 const point = (line, character) => ({ line, character });
 const editorRange = (range) => new vscode.Range(
@@ -35,21 +36,14 @@ class DesktopNotes {
     this.cards = new Map();
     this.active = undefined;
     this.timer = undefined;
+    this.anchorTimer = undefined;
     this.painted = undefined;
     this.disposed = false;
+    this.nextAccent = 0;
     this.documents = new WeakMap();
     this.highlight = vscode.window.createTextEditorDecorationType({
       backgroundColor: new vscode.ThemeColor('editor.rangeHighlightBackground'),
       rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed
-    });
-    this.arrow = vscode.window.createTextEditorDecorationType({
-      rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
-      after: {
-        contentText: '←',
-        color: new vscode.ThemeColor('editorInfo.foreground'),
-        fontWeight: '600',
-        margin: '0 0 0 .42em'
-      }
     });
   }
 
@@ -62,6 +56,25 @@ class DesktopNotes {
     return kind === vscode.ColorThemeKind.Light || kind === vscode.ColorThemeKind.HighContrastLight ? 'light' : 'dark';
   }
 
+  accentIndex() {
+    const taken = new Set([...this.cards.values()].map((entry) => entry.accent));
+    for (let count = 0; count < accents.length; count++) {
+      const index = this.nextAccent++ % accents.length;
+      if (!taken.has(index)) return index;
+    }
+    return this.nextAccent++ % accents.length;
+  }
+
+  arrowType(accent) {
+    return vscode.window.createTextEditorDecorationType({
+      rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
+      after: {
+        contentIconPath: vscode.Uri.joinPath(this.controller.context.extensionUri, 'dist', 'markers', accent + '.svg'),
+        width: '26px', height: '16px', margin: '0 0 0 .55em'
+      }
+    });
+  }
+
   async open(workspace, request, presentation) {
     if (vscode.env.uiKind !== vscode.UIKind.Desktop || this.disposed) return false;
     const openingEditor = vscode.window.activeTextEditor;
@@ -69,10 +82,11 @@ class DesktopNotes {
     const previous = [...this.cards.values()].find((item) =>
       item.workspace.root === workspace.root && identity && item.panel.main?.note && refKey(refOf(item.panel.main.note)) === identity);
     const key = previous?.key ?? randomUUID();
+    const accent = previous?.accent ?? this.accentIndex();
     const title = request.note?.title ?? (request.kind === 'function' ? request.target.name + '()' : path.basename(request.file));
     let available;
     const sourceTitle = path.basename(vscode.window.activeTextEditor?.document.uri.fsPath ?? presentation?.file ?? request.note?.source.file ?? request.target?.file ?? request.file);
-    try { available = await this.send('open', { key, title, sourceTitle, theme: this.theme() }); }
+    try { available = await this.send('open', { key, title, sourceTitle, theme: this.theme(), accent: accents[accent] }); }
     catch (error) { this.lastOpenError = error.message; return false; }
     if (!available) { this.lastOpenError = 'Windows companion returned unavailable'; return false; }
 
@@ -90,12 +104,14 @@ class DesktopNotes {
         },
         dispose: () => this.close(key)
       };
-      entry = { key, workspace, panel: new NotePanel(this.controller.context, workspace, this.controller, surface) };
+      entry = { key, accent, arrow: this.arrowType(accent), workspace, panel: new NotePanel(this.controller.context, workspace, this.controller, surface) };
       this.cards.set(key, entry);
     }
     entry.presentation = presentation;
     entry.editor = openingEditor;
-    await entry.panel.open(request);
+    const opening = entry.panel.queue.then(() => entry.panel.open(request));
+    entry.panel.queue = opening.catch((error) => entry.panel.report(error));
+    await opening;
     this.select(key);
     return true;
   }
@@ -105,7 +121,6 @@ class DesktopNotes {
     this.painted = undefined;
     if (!editor || !vscode.window.visibleTextEditors.includes(editor)) return;
     editor.setDecorations(this.highlight, []);
-    editor.setDecorations(this.arrow, []);
   }
 
   schedulePaint() {
@@ -151,20 +166,51 @@ class DesktopNotes {
 
   paint() {
     if (this.disposed) return;
-    const next = this.findPlacement(this.cards.get(this.active));
+    const visible = vscode.window.visibleTextEditors;
+    for (const entry of this.cards.values()) {
+      const next = this.findPlacement(entry);
+      const previous = entry.placement;
+      if (previous && previous.editor !== next?.editor && visible.includes(previous.editor)) previous.editor.setDecorations(entry.arrow, []);
+      if (next) {
+        next.signature = JSON.stringify([next.range, next.endpoint.range]);
+        if (previous?.editor !== next.editor || previous.signature !== next.signature) {
+          next.editor.setDecorations(entry.arrow, [{ range: editorRange(next.endpoint.range), hoverMessage: 'CodeNote 笔记关联位置' }]);
+        } else continue;
+      }
+      entry.placement = next;
+      if (entry.key === this.active && (previous || next)) this.scheduleAnchor();
+    }
+    const next = this.cards.get(this.active)?.placement;
     if (!next) { this.clearDecorations(); return; }
-    const signature = JSON.stringify([next.range, next.endpoint.range]);
-    if (this.painted?.editor === next.editor && this.painted.signature === signature) return;
+    if (this.painted?.editor === next.editor && this.painted.signature === next.signature) return;
     if (this.painted?.editor !== next.editor) this.clearDecorations();
     next.editor.setDecorations(this.highlight, [editorRange(next.range)]);
-    next.editor.setDecorations(this.arrow, [{ range: editorRange(next.endpoint.range), hoverMessage: 'CodeNote 笔记关联位置' }]);
-    this.painted = { ...next, signature };
+    this.painted = next;
+  }
+
+  scheduleAnchor(editor) {
+    const entry = this.cards.get(this.active);
+    if (this.disposed || !entry || (editor && entry.placement?.editor !== editor)) return;
+    clearTimeout(this.anchorTimer);
+    this.anchorTimer = setTimeout(() => {
+      if (this.disposed || this.active !== entry.key) return;
+      const placement = entry.placement;
+      const line = placement?.endpoint.line;
+      const ranges = placement?.editor.visibleRanges ?? [];
+      const visible = ranges.some((range) => line >= range.start.line && line <= range.end.line);
+      const signature = visible ? JSON.stringify([placement.signature, ranges.map((range) => [range.start.line, range.end.line])]) : '';
+      if (entry.anchorSignature === signature && entry.anchorEditor === placement?.editor) return;
+      entry.anchorSignature = signature;
+      entry.anchorEditor = placement?.editor;
+      void this.send('anchor', { key: entry.key, visible }).catch(() => { entry.anchorSignature = undefined; });
+    }, 110);
   }
 
   select(key) {
     if (!this.cards.has(key)) return;
     this.active = key;
     this.paint();
+    this.scheduleAnchor();
   }
 
   async close(key) {
@@ -172,6 +218,7 @@ class DesktopNotes {
     if (!entry) return;
     entry.panel.disposed = true;
     this.cards.delete(key);
+    entry.arrow?.dispose();
     await this.send('close', { key }).catch(() => {});
     if (this.active === key) {
       this.active = undefined;
@@ -246,10 +293,10 @@ class DesktopNotes {
   dispose() {
     this.disposed = true;
     clearTimeout(this.timer);
+    clearTimeout(this.anchorTimer);
     this.clearDecorations();
     for (const key of this.cards.keys()) void this.close(key);
     this.highlight.dispose();
-    this.arrow.dispose();
   }
 }
 

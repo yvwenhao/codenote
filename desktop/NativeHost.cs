@@ -42,6 +42,7 @@ namespace CodeNoteWindows {
         private readonly Dictionary<string, NoteWindow> notes = new Dictionary<string, NoteWindow>();
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 48 * 1024 * 1024 };
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 250 };
+        private readonly CodeConnector connector = new CodeConnector();
         private NoteWindow current;
         private bool quitting;
 
@@ -91,25 +92,33 @@ namespace CodeNoteWindows {
             if (!Guid.TryParse(key, out id)) return;
 
             if (action == "open") {
-                await Open(key, GetString(message, "title"), GetString(message, "theme"), GetString(message, "sourceTitle"));
+                await Open(key, GetString(message, "title"), GetString(message, "theme"), GetString(message, "sourceTitle"), GetString(message, "accent"));
                 return;
             }
             NoteWindow note;
             if (!notes.TryGetValue(key, out note)) return;
             if (action == "close") {
                 notes.Remove(key);
-                if (current == note) current = null;
+                if (current == note) { current = null; connector.Reset(); }
                 note.CloseCommitted();
                 if (notes.Count == 0) timer.Stop();
+            } else if (action == "anchor") {
+                object visible;
+                note.AnchorVisible = message.TryGetValue("visible", out visible) && visible is bool && (bool)visible;
+                if (current == note) {
+                    if (note.AnchorVisible) connector.RequestSearch();
+                    else connector.Reset();
+                }
             } else if (action == "update") {
                 object value;
                 if (message.TryGetValue("message", out value)) note.Post(json.Serialize(value));
             }
         }
 
-        private async Task Open(string key, string title, string theme, string sourceTitle) {
+        private async Task Open(string key, string title, string theme, string sourceTitle, string accent) {
             NoteWindow previous;
             if (notes.TryGetValue(key, out previous)) {
+                if (current != previous) connector.Reset();
                 current = previous;
                 if (previous.Ready) Write(new { type = "ready", key = key });
                 return;
@@ -129,9 +138,12 @@ namespace CodeNoteWindows {
                 if (owners.Count == 1) foreach (var owner in owners) target = owner;
             }
             if (target == IntPtr.Zero) target = Native.FindCodeWindow(codeProcesses, sourceTitle);
-            var window = new NoteWindow(this, key, title ?? "笔记", theme ?? "dark", target, sourceTitle, assets, profile, notes.Count);
+            var window = new NoteWindow(this, key, title ?? "笔记", theme ?? "dark", accent, target, assets, profile, notes.Count);
+            window.LocationChanged += NoteLayoutChanged;
+            window.SizeChanged += NoteLayoutChanged;
             notes.Add(key, window);
             timer.Start();
+            connector.Reset();
             current = window;
             try {
                 await window.LoadApp();
@@ -149,8 +161,14 @@ namespace CodeNoteWindows {
 
         public void ActivateNote(NoteWindow selected) {
             if (current == selected) return;
+            connector.Reset();
             current = selected;
             Message(selected.Key, new { type = "selected" });
+        }
+
+        private void NoteLayoutChanged(object sender, EventArgs e) {
+            if (sender == current && current.AnchorVisible) connector.RequestSearch();
+            connector.Relayout(notes.Values);
         }
 
         private bool ForegroundGroup(IntPtr hwnd) {
@@ -183,12 +201,14 @@ namespace CodeNoteWindows {
                 if (display && !note.Visible) note.Show();
                 else if (!display && note.Visible) note.Hide();
             }
+            connector.Tick(current, notes.Values);
         }
 
         private void Quit() {
             if (quitting) return;
             quitting = true;
             timer.Stop();
+            connector.Dispose();
             foreach (var note in notes.Values) note.CloseCommitted();
             notes.Clear();
             ExitThread();
@@ -206,17 +226,18 @@ namespace CodeNoteWindows {
         private bool askedToClose;
         public readonly string Key;
         public IntPtr OwnerCode { get; private set; }
-        public readonly string SourceTitle;
+        public readonly Color Accent;
+        public bool AnchorVisible;
         public bool Ready;
 
-        public NoteWindow(FloatHost host, string key, string title, string theme, IntPtr owner, string sourceTitle, string assets, string profile, int index) {
+        public NoteWindow(FloatHost host, string key, string title, string theme, string accent, IntPtr owner, string assets, string profile, int index) {
             this.host = host;
             this.assets = assets;
             this.profile = profile;
             this.theme = theme == "light" ? "light" : "dark";
             Key = key;
             OwnerCode = owner;
-            SourceTitle = sourceTitle;
+            Accent = Native.NoteAccent(accent);
             editorBounds = Native.Bounds(owner);
             Text = "CodeNote · " + title;
             TopMost = owner != IntPtr.Zero;
@@ -227,7 +248,9 @@ namespace CodeNoteWindows {
             StartPosition = FormStartPosition.Manual;
             MinimumSize = new Size(290, 200);
             Size = new Size(510, 460);
-            BackColor = this.theme == "light" ? Color.White : Color.FromArgb(29, 31, 34);
+            BackColor = Accent;
+            Padding = new Padding(2);
+            view.DefaultBackgroundColor = this.theme == "light" ? Color.White : Color.FromArgb(32, 33, 35);
             var work = (owner == IntPtr.Zero ? Screen.FromPoint(Cursor.Position) : Screen.FromHandle(owner)).WorkingArea;
             if (editorBounds.IsEmpty) editorBounds = work;
             var x = Math.Max(work.Left, Math.Min(work.Right - Width, editorBounds.Right - Width - 28 - index * 24));
@@ -242,7 +265,7 @@ namespace CodeNoteWindows {
 
         protected override void OnHandleCreated(EventArgs e) {
             base.OnHandleCreated(e);
-            Native.UseDarkCaption(Handle, theme == "dark");
+            Native.StyleWindow(Handle, theme == "dark", Accent);
         }
 
         public async Task LoadApp() {
@@ -330,6 +353,11 @@ namespace CodeNoteWindows {
         [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint id);
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RectNative rect);
+        [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out RectNative rect);
+        [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd, ref Point origin);
+        [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
+        [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
+        [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int command);
         [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
@@ -421,11 +449,43 @@ namespace CodeNoteWindows {
             return GetWindowRect(hwnd, out rect) ? Rectangle.FromLTRB(rect.left, rect.top, rect.right, rect.bottom) : Rectangle.Empty;
         }
 
-        [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+        public static Rectangle ClientBounds(IntPtr hwnd) {
+            RectNative rect;
+            var origin = Point.Empty;
+            if (!GetClientRect(hwnd, out rect) || !ClientToScreen(hwnd, ref origin)) return Rectangle.Empty;
+            return new Rectangle(origin.X, origin.Y, rect.right, rect.bottom);
+        }
 
-        public static void UseDarkCaption(IntPtr hwnd, bool dark) {
+        public static Rectangle FrameBounds(IntPtr hwnd) {
+            RectNative frame;
+            return DwmGetWindowAttribute(hwnd, 9, out frame, Marshal.SizeOf(typeof(RectNative))) == 0
+                ? Rectangle.FromLTRB(frame.left, frame.top, frame.right, frame.bottom) : Bounds(hwnd);
+        }
+
+        public static bool PlaceOverlay(IntPtr hwnd, Rectangle bounds) {
+            const uint noActivate = 0x10, show = 0x40, noOwnerZOrder = 0x0200;
+            return SetWindowPos(hwnd, new IntPtr(-1), bounds.X, bounds.Y, bounds.Width, bounds.Height, noActivate | show | noOwnerZOrder);
+        }
+
+        public static void HideOverlay(IntPtr hwnd) { ShowWindow(hwnd, 0); }
+
+        public static Color NoteAccent(string value) {
+            int rgb;
+            if (value != null && value.Length == 7 && value[0] == '#' &&
+                int.TryParse(value.Substring(1), System.Globalization.NumberStyles.AllowHexSpecifier, null, out rgb)) {
+                return Color.FromArgb(unchecked((int)0xff000000) | rgb);
+            }
+            return Color.FromArgb(53, 166, 207);
+        }
+
+        [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+        [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out RectNative value, int size);
+
+        public static void StyleWindow(IntPtr hwnd, bool dark, Color color) {
             var enabled = dark ? 1 : 0;
             DwmSetWindowAttribute(hwnd, 20, ref enabled, sizeof(int));
+            int border = ColorTranslator.ToWin32(color);
+            DwmSetWindowAttribute(hwnd, 34, ref border, sizeof(int));
         }
     }
 }

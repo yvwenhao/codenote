@@ -43,7 +43,7 @@ async function main() {
   run(path.join(framework, 'csc.exe'), ['/nologo', '/target:winexe', '/platform:x64', '/optimize+',
     '/win32manifest:' + path.join(root, 'desktop', 'float.manifest'),
     '/out:' + path.join(native, 'CodeNote.Float.exe'),
-    ...refs.map((file) => '/reference:' + file), path.join(root, 'desktop', 'NativeHost.cs')]);
+    ...refs.map((file) => '/reference:' + file), path.join(root, 'desktop', 'NativeHost.cs'), path.join(root, 'desktop', 'CodeConnector.cs')]);
   for (const name of ['Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll']) {
     await fs.copyFile(path.join(managed, name), path.join(native, name));
   }

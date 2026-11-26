@@ -7,8 +7,9 @@ CodeNote 给 C 源码加一层独立的阅读笔记。VS Code、CLI 和 MCP 使�
 1. 在 Windows 的本地 VS Code 窗口安装 CodeNote Windows 浮窗 VSIX。它使用本机的 Microsoft Edge WebView2 Runtime。
 2. 在打开 C 工程的 VS Code 窗口安装 CodeNote 工作区 VSIX。使用 Remote SSH 时，在对应 SSH 窗口安装工作区包。
 3. 从原生 C 源码上的笔记标记或右键菜单打开笔记。每篇笔记是一个独立的 Windows 窗口，可以拖标题栏和拉边缘调整尺寸。
-4. 点击浮窗会淡淡高亮它关联的代码。VS Code 在第一行有内容的关联源码末尾绘制短箭头，随编辑区滚动。浮窗使用整块客户区，长笔记纵向滚动，编辑框会随窗口高度展开。
-5. 在浮窗里切换 Markdown 编辑与阅读，可以粘贴截图。表格可横向滚动，带 c 标记的代码块有 C 语法高亮。「插入函数引用」只列出当前笔记选区内的函数。
+4. 每个浮窗的边框与原生编辑器里的行尾箭头用同一种颜色。点击浮窗会高亮它的关联选区。行尾和窗口边缘之间有空间时，当前浮窗会显示同色连线。浮窗被移到箭头左侧、箭头滚出视野或被遮住时，可以继续用行尾颜色辨认位置。
+5. 在浮窗里切换 Markdown 编辑与阅读，可以粘贴截图。编辑框支持 Ctrl+Z 撤销和 Ctrl+Y 重做。表格可横向滚动，带 c 标记的代码块有 C 语法高亮。「插入函数引用」只列出当前笔记选区内的函数。
+6. 在 VS Code 左侧打开 CodeNote 的「浮窗模式」，点击「专注阅读模式」时，所有浮窗正文都切到 Markdown 预览。点回「编辑模式」会恢复各窗口原来的状态和草稿。
 6. 工具栏可以删除选区或函数笔记。删除函数笔记前会列出已检查的库与引用。需要复核的笔记在 CodeNote 笔记库里能找到。
 
 工作区扩展会在 Windows 浮窗不可用时用侧边笔记编辑器打开，VS Code 的 C 文件保持原生打开方式。
@@ -27,7 +28,7 @@ pnpm build
 pnpm test
 pnpm package:windows
 pnpm test:extension
-pnpm exec vsce package --no-dependencies --out dist/codenote-0.3.1.vsix
+pnpm exec vsce package --no-dependencies --out dist/codenote-0.4.0.vsix
 node scripts/package-cli.cjs
 ~~~
 

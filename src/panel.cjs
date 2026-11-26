@@ -166,7 +166,7 @@ class NotePanel {
     return renderMarkdown(tokens, images);
   }
 
-  async description(draft) {
+  async description(draft, focusReading) {
     const location = this.location(draft);
     const range = location.range ?? location.candidate?.range ?? draft.note?.anchor.range;
     const library = draft.note?.library.root ??
@@ -174,7 +174,8 @@ class NotePanel {
       this.controller.relative(this.workspace, await this.workspace.nearestRoot(location.file));
     return {
       key: draft.key, kind: draft.kind, title: this.title(draft), body: draft.body, mode: draft.mode,
-      html: draft.mode === 'read' ? await this.render(draft) : '',
+      editVersion: draft.editVersion ?? 0,
+      html: focusReading || draft.mode === 'read' ? await this.render(draft) : '',
       library, file: location.file,
       anchor: location.range && { file: location.file, range: location.range, sourceRevision: location.sourceRevision },
       line: range ? range.start.line + 1 : undefined,
@@ -191,11 +192,17 @@ class NotePanel {
   }
 
   async state() {
-    if (!this.main) return;
-    const main = await this.description(this.main);
-    const child = this.child && (this.child.draft ? { marker: this.child.marker, note: await this.description(this.child.draft) } :
+    if (this.disposed || !this.main) return;
+    const focusReading = Boolean(this.controller.focusReading);
+    const main = await this.description(this.main, focusReading);
+    const child = this.child && (this.child.draft ? { marker: this.child.marker, note: await this.description(this.child.draft, focusReading) } :
       { marker: this.child.marker, unavailable: this.child.unavailable });
-    return this.send({ type: 'state', main, child, confirmation: this.confirmation });
+    return this.send({ type: 'state', main, child, confirmation: this.confirmation, focusReading });
+  }
+
+  updatePresentation() {
+    this.queue = this.queue.then(() => this.state()).catch((error) => this.report(error));
+    return this.queue;
   }
 
   async openReference(href, marker) {
@@ -482,7 +489,10 @@ class NotePanel {
     if (!draft) return;
     switch (message.type) {
       case 'edit':
-        if (typeof message.body === 'string') draft.body = message.body;
+        if (typeof message.body !== 'string') return;
+        draft.body = message.body;
+        if (Number.isSafeInteger(message.editVersion)) draft.editVersion = message.editVersion;
+        if (this.controller.focusReading) return this.state();
         return;
       case 'mode':
         draft.mode = message.mode === 'read' ? 'read' : 'edit';

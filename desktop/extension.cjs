@@ -110,7 +110,7 @@ function activate(context) {
     host,
     vscode.commands.registerCommand('codenote.windows.open', (data) => host.open(data)),
     vscode.commands.registerCommand('codenote.windows.update', (data) => host.send('update', data)),
-    vscode.commands.registerCommand('codenote.windows.anchor', () => true),
+    vscode.commands.registerCommand('codenote.windows.anchor', (data) => host.send('anchor', data)),
     vscode.commands.registerCommand('codenote.windows.close', (data) => host.close(data))
   );
 }

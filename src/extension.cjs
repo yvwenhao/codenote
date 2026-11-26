@@ -26,6 +26,8 @@ class Controller {
     this.virtual = new Map();
     this.events = new vscode.EventEmitter();
     this.treeEvents = new vscode.EventEmitter();
+    this.modeEvents = new vscode.EventEmitter();
+    this.focusReading = context.workspaceState.get('focusReading', false);
     this.timer = undefined;
 
     const commands = {
@@ -35,6 +37,8 @@ class Controller {
       function: () => this.openFunction(),
       browse: () => vscode.commands.executeCommand('codenote.notes.focus'),
       review: () => this.pickNote('review'),
+      focusReading: () => this.setFocusReading(true),
+      editingMode: () => this.setFocusReading(false),
       open: (folder, ref) => this.openRef(folder, ref),
       refresh: () => this.changed(true)
     };
@@ -48,13 +52,18 @@ class Controller {
       }));
     }
     context.subscriptions.push(
-      this.events, this.treeEvents,
+      this.events, this.treeEvents, this.modeEvents,
       vscode.workspace.registerTextDocumentContentProvider('codenote-diff', {
         provideTextDocumentContent: (uri) => this.virtual.get(uri.path)?.text ?? ''
       }),
       vscode.window.registerTreeDataProvider('codenote.notes', {
         onDidChangeTreeData: this.treeEvents.event,
         getChildren: (item) => this.treeChildren(item),
+        getTreeItem: (item) => item
+      }),
+      vscode.window.registerTreeDataProvider('codenote.mode', {
+        onDidChangeTreeData: this.modeEvents.event,
+        getChildren: () => this.modeItems(),
         getTreeItem: (item) => item
       }),
       vscode.languages.registerCodeLensProvider([{ pattern: '**/*.c' }, { pattern: '**/*.h' }], {
@@ -66,6 +75,7 @@ class Controller {
         this.desktop.schedulePaint();
       }),
       vscode.window.onDidChangeVisibleTextEditors(() => this.desktop.schedulePaint()),
+      vscode.window.onDidChangeTextEditorVisibleRanges(({ textEditor }) => this.desktop.scheduleAnchor(textEditor)),
       vscode.workspace.onDidChangeTextDocument(({ document }) => {
         if (this.desktop.active && vscode.window.visibleTextEditors.some((editor) => editor.document === document)) this.desktop.schedulePaint();
       }),
@@ -85,6 +95,31 @@ class Controller {
         watcher.onDidCreate(() => this.changed(true)), watcher.onDidDelete(() => this.changed(true)));
     }
     this.recordEditor(vscode.window.activeTextEditor);
+  }
+
+  modeItems() {
+    return [
+      ['编辑模式', false, 'edit', 'codenote.editingMode'],
+      ['专注阅读模式', true, 'book', 'codenote.focusReading']
+    ].map(([label, reading, icon, command]) => {
+      const item = new vscode.TreeItem(label);
+      const selected = reading === this.focusReading;
+      item.description = selected ? '当前' : undefined;
+      item.iconPath = new vscode.ThemeIcon(selected ? 'check' : icon);
+      item.command = { title: label, command };
+      return item;
+    });
+  }
+
+  async setFocusReading(reading) {
+    if (this.focusReading === reading) return;
+    this.focusReading = reading;
+    this.modeEvents.fire();
+    const panels = [...this.panels.values(), ...Array.from(this.desktop.cards.values(), (entry) => entry.panel)];
+    await Promise.all([
+      this.context.workspaceState.update('focusReading', reading),
+      ...panels.map((panel) => panel.updatePresentation())
+    ]);
   }
 
   recordEditor(editor) {

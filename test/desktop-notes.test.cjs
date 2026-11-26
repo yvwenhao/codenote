@@ -17,6 +17,7 @@ const vscode = {
     executeCommand: async (...args) => { wire.push(args); }
   },
   ThemeColor: class { constructor(id) { this.id = id; } },
+  Uri: { joinPath: (...parts) => parts.join('/') },
   DecorationRangeBehavior: { ClosedClosed: 1 },
   Range: class {
     constructor(a, b, c, d) { this.start = { line: a, character: b }; this.end = { line: c, character: d }; }
@@ -36,14 +37,15 @@ try {
   Module._load = originalLoad;
 }
 
-test('native arrow stays at the first selected code line tail when the floating window takes focus', () => {
-  const desktop = new DesktopNotes({});
+test('the colored native arrow stays at the code tail and scroll notifications do not repaint it', async () => {
+  const desktop = new DesktopNotes({ context: { extensionUri: 'extension' } });
   const root = path.resolve('project-for-test');
   const file = 'qspi.c';
   let text = 'void open(void) {\n    fcntl(fd, F_GETFD);  \n    fcntl(fd, F_SETFD);\n}\n';
   const document = { version: 1, getText: () => text, uri: { fsPath: path.join(root, file) } };
   const operations = [];
-  const editor = { document, setDecorations: (type, ranges) => operations.push({ type, ranges }) };
+  const editor = { document, visibleRanges: [{ start: { line: 0 }, end: { line: 3 } }],
+    setDecorations: (type, ranges) => operations.push({ type, ranges }) };
   vscode.window.activeTextEditor = undefined;
   vscode.window.visibleTextEditors = [editor];
   wire.length = 0;
@@ -51,22 +53,29 @@ test('native arrow stays at the first selected code line tail when the floating 
   const location = { file, range, sourceRevision: hash(normalize(text)) };
   const anchor = capture(file, text, range);
   const panel = { main: { note: { anchor } }, location: () => location };
-  desktop.cards.set('note', { key: 'note', workspace: { root }, editor, panel });
+  desktop.cards.set('note', { key: 'note', workspace: { root }, editor, panel, arrow: desktop.arrowType(0) });
   desktop.select('note');
   assert.equal(operations.length, 2);
-  assert.equal(operations[1].type.options.after.contentText, '←');
-  assert.equal(operations[1].ranges[0].range.end.line, 1);
-  assert.equal(operations[1].ranges[0].range.end.character, text.split('\n')[1].trimEnd().length);
+  assert.match(operations[0].type.options.after.contentIconPath, /markers\/0\.svg$/);
+  assert.equal(operations[0].type.options.after.width, '26px');
+  assert.equal(operations[0].ranges[0].range.end.line, 1);
+  assert.equal(operations[0].ranges[0].range.end.character, text.split('\n')[1].trimEnd().length);
 
   for (let index = 0; index < 120; index++) desktop.paint();
   assert.equal(operations.length, 2, 'unchanged decorations are not reapplied');
-  assert.deepEqual(wire, [], 'painting does not send geometry across extension hosts');
+  for (let index = 0; index < 120; index++) desktop.scheduleAnchor(editor);
+  await new Promise((resolve) => setTimeout(resolve, 170));
+  assert.deepEqual(wire, [['codenote.windows.anchor', { key: 'note', visible: true }]], 'a scroll burst sends one visibility update');
+  desktop.scheduleAnchor(editor);
+  await new Promise((resolve) => setTimeout(resolve, 170));
+  assert.equal(wire.length, 1, 'the same visible ranges do not trigger another sample');
+  assert.equal(operations.length, 2);
 
   text = '// moved\n' + text;
   document.version++;
   desktop.paint();
   assert.equal(operations.length, 4);
-  assert.equal(operations[3].ranges[0].range.end.line, 2, 'the original code moved one line');
+  assert.equal(operations[2].ranges[0].range.end.line, 2, 'the original code moved one line');
   desktop.cards.clear();
   desktop.dispose();
   vscode.window.visibleTextEditors = [];

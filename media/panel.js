@@ -6,7 +6,11 @@
   const insertedAt = new Map();
   const editors = new Map();
   const drafts = new Map();
+  const savedBodies = new Map();
+  const histories = new Map();
+  const viewScroll = new Map();
   let state;
+  let suspendedFocus;
   let unavailable;
   let pendingHighlight;
   let noticeTimer;
@@ -47,10 +51,50 @@
 
   function update(draft, value) {
     draft.body = value;
-    draft.dirty = true;
-    post('edit', { key: draft.key, body: value });
+    draft.dirty = value !== savedBodies.get(draft.key);
+    draft.editVersion = (draft.editVersion ?? 0) + 1;
+    post('edit', { key: draft.key, body: value, editVersion: draft.editVersion });
     const marker = editors.get(draft.key)?.closest('section')?.querySelector('.save-state');
-    if (marker) marker.textContent = '未保存';
+    if (marker) marker.textContent = draft.dirty ? '未保存' : '';
+  }
+
+  function snapshot(field, body = field.value) {
+    return { body, start: field.selectionStart, end: field.selectionEnd, scroll: field.scrollTop };
+  }
+
+  function keep(stack, entry) {
+    stack.push(entry);
+    let length = stack.reduce((total, item) => total + item.body.length, 0);
+    while (stack.length > 1 && (stack.length > 64 || length > 4_000_000)) length -= stack.shift().body.length;
+  }
+
+  function edited(draft, field, before, type) {
+    if (field.value === before.body) return;
+    let history = histories.get(draft.key);
+    if (!history) histories.set(draft.key, history = { undo: [], redo: [] });
+    const now = Date.now();
+    const consecutive = history.group?.type === type && now - history.group.time < 700;
+    const typing = ['insertText', 'deleteContentBackward', 'deleteContentForward'].includes(type);
+    const group = consecutive && (type === 'insertCompositionText' ||
+      (typing && before.start === before.end && before.start === history.group.caret));
+    if (!group) keep(history.undo, before);
+    history.redo.length = 0;
+    history.group = { type, time: now, caret: field.selectionEnd };
+    cursor(field, draft.key);
+    update(draft, field.value);
+  }
+
+  function restore(draft, field, redo) {
+    const history = histories.get(draft.key);
+    const previous = history?.[redo ? 'redo' : 'undo'].pop();
+    if (!previous) return;
+    keep(history[redo ? 'undo' : 'redo'], snapshot(field));
+    history.group = undefined;
+    field.value = previous.body;
+    field.setSelectionRange(previous.start, previous.end);
+    field.scrollTop = previous.scroll;
+    cursor(field, draft.key);
+    update(draft, field.value);
   }
 
   function encode(blob) {
@@ -74,15 +118,26 @@
     field.rows = draft.kind === 'range' ? 12 : 8;
     field.placeholder = draft.kind === 'range' ? '写下这几行在这里做了什么' : '写下函数用法、参数和示例';
     for (const event of ['select', 'click', 'keyup', 'blur']) field.addEventListener(event, () => cursor(field, draft.key));
-    field.addEventListener('input', () => {
-      cursor(field, draft.key);
-      update(draft, field.value);
+    let before;
+    field.addEventListener('beforeinput', (event) => {
+      if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
+        event.preventDefault();
+        restore(draft, field, event.inputType === 'historyRedo');
+        return;
+      }
+      before = snapshot(field);
+    });
+    field.addEventListener('input', (event) => {
+      edited(draft, field, before ?? snapshot(field, draft.body), event.inputType);
+      before = undefined;
     });
     field.addEventListener('keydown', (event) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-        event.preventDefault();
-        post('save', { key: draft.key });
-      }
+      if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.isComposing) return;
+      const key = event.key.toLowerCase();
+      if (!['s', 'z', 'y'].includes(key)) return;
+      event.preventDefault();
+      if (key === 's') post('save', { key: draft.key });
+      else restore(draft, field, key === 'y' || event.shiftKey);
     });
     field.addEventListener('paste', async (event) => {
       const item = Array.from(event.clipboardData?.items ?? []).find((entry) => entry.kind === 'file' && entry.type.startsWith('image/'));
@@ -129,10 +184,24 @@
     return box;
   }
 
+  function preview(draft, reading) {
+    const article = element('article', undefined, 'markdown');
+    article.dataset.previewKey = draft.key;
+    if (draft.html && draft.body.trim()) article.innerHTML = draft.html;
+    else if (!reading) {
+      article.append(element('p', draft.kind === 'function' ? '暂无函数笔记。' : '还没有笔记正文。', 'muted'));
+      article.append(action(draft, '开始写', 'mode', { mode: 'edit' }, 'secondary'));
+    }
+    return article;
+  }
+
   function drawEditor(draft, inline = false) {
-    drafts.set(draft.key, draft);
     const section = element('section', undefined, inline ? 'inline-note' : 'document');
     section.dataset.key = draft.key;
+    if (state.focusReading) {
+      section.append(preview(draft, true));
+      return section;
+    }
     const heading = element('header', undefined, 'heading');
     const meta = element('div', undefined, 'metadata');
     meta.append(element('span', draft.kind === 'range' ? '选区笔记' : '函数笔记', 'scope ' + draft.kind),
@@ -167,18 +236,7 @@
     section.append(toolbar);
     if (draft.conflict) section.append(conflictView(draft));
     if (draft.sourceConflict || draft.review) section.append(reviewView(draft));
-    if (draft.mode === 'edit') {
-      section.append(fieldFor(draft));
-    } else {
-      const article = element('article', undefined, 'markdown');
-      article.dataset.previewKey = draft.key;
-      if (draft.html && draft.body.trim()) article.innerHTML = draft.html;
-      else {
-        article.append(element('p', draft.kind === 'function' ? '暂无函数笔记。' : '还没有笔记正文。', 'muted'));
-        article.append(action(draft, '开始写', 'mode', { mode: 'edit' }, 'secondary'));
-      }
-      section.append(article);
-    }
+    section.append(draft.mode === 'edit' ? fieldFor(draft) : preview(draft, false));
     if (draft.stored && !draft.dirty && !draft.empty) {
       const manage = element('details', undefined, 'management');
       manage.append(element('summary', '管理笔记'));
@@ -245,34 +303,47 @@
 
   function draw() {
     if (!state?.main) return;
-    const focus = document.activeElement?.dataset?.key;
-    const sameNote = host.dataset.noteKey === state.main.key;
-    const scrollTop = sameNote ? host.scrollTop : 0;
-    const showConfirmation = state.confirmation && host.dataset.confirmationKey !== state.confirmation.key;
-    for (const [key, field] of editors) cursor(field, key);
+    const nextView = state.main.key + (state.focusReading ? ':focus' : ':standard');
+    const previousView = host.dataset.view;
+    let focus = document.activeElement instanceof HTMLTextAreaElement ? document.activeElement.dataset.key : undefined;
+    if (previousView) viewScroll.set(previousView, host.scrollTop);
+    if (state.focusReading && focus) suspendedFocus = focus;
+    if (!state.focusReading && previousView?.endsWith(':focus')) {
+      focus = suspendedFocus;
+      suspendedFocus = undefined;
+    }
+    const confirmation = state.focusReading ? undefined : state.confirmation;
+    const showConfirmation = confirmation && host.dataset.confirmationKey !== confirmation.key;
+    for (const [key, field] of editors) {
+      cursor(field, key);
+      const history = histories.get(key);
+      if (history) history.group = undefined;
+    }
     editors.clear();
     const main = drawEditor(state.main);
     if (state.child?.note) inlineSection(main, state.child.marker, drawEditor(state.child.note, true));
     if (state.child?.unavailable) unavailable = { marker: state.child.marker, message: state.child.unavailable };
-    if (unavailable) {
+    if (unavailable && !state.focusReading) {
       const missing = element('div', undefined, 'callout inline-note');
       missing.append(element('p', unavailable.message), button('收起', () => post('collapse')));
       inlineSection(main, unavailable.marker, missing);
     }
     host.replaceChildren(main);
-    host.dataset.noteKey = state.main.key;
-    host.dataset.confirmationKey = state.confirmation?.key ?? '';
-    if (state.confirmation) host.prepend(deletionView(state.confirmation));
-    host.scrollTop = showConfirmation ? 0 : scrollTop;
-    const newField = focus && editors.get(focus);
-    if (newField) {
-      const position = positions.get(focus);
-      newField.focus({ preventScroll: true });
+    host.dataset.view = nextView;
+    host.dataset.focusReading = String(Boolean(state.focusReading));
+    if (state.focusReading) notice.hidden = true;
+    host.dataset.confirmationKey = confirmation?.key ?? '';
+    if (confirmation) host.prepend(deletionView(confirmation));
+    host.scrollTop = showConfirmation ? 0 : viewScroll.get(nextView) ?? 0;
+    for (const [key, field] of editors) {
+      const position = positions.get(key);
       if (position) {
-        newField.setSelectionRange(position.start, position.end);
-        newField.scrollTop = position.scroll;
+        field.setSelectionRange(position.start, position.end);
+        field.scrollTop = position.scroll;
       }
     }
+    const newField = focus && editors.get(focus);
+    if (newField) newField.focus({ preventScroll: true });
     highlight();
   }
 
@@ -283,14 +354,30 @@
     const at = Math.min((field?.value ?? draft.body).length, insertedAt.get(key)?.end ?? positions.get(key)?.end ?? draft.body.length);
     insertedAt.delete(key);
     if (field) {
+      const before = snapshot(field);
       field.setRangeText(value, at, at, 'end');
       field.focus();
-      cursor(field, key);
-      update(draft, field.value);
+      edited(draft, field, before, 'insertReference');
     } else {
+      const history = histories.get(key) ?? { undo: [], redo: [] };
+      histories.set(key, history);
+      keep(history.undo, { body: draft.body, start: at, end: at, scroll: 0 });
+      history.redo.length = 0;
+      history.group = undefined;
       update(draft, draft.body.slice(0, at) + value + draft.body.slice(at));
-      post('mode', { key, mode: 'read' });
+      if (!state.focusReading) post('mode', { key, mode: 'read' });
     }
+  }
+
+  function reconcile(draft) {
+    const local = drafts.get(draft.key);
+    if (!draft.dirty) savedBodies.set(draft.key, draft.body);
+    if (local?.editVersion > (draft.editVersion ?? 0)) {
+      draft.dirty = local.body !== savedBodies.get(draft.key);
+      draft.body = local.body;
+      draft.editVersion = local.editVersion;
+    } else if (local && local.body !== draft.body) histories.delete(draft.key);
+    drafts.set(draft.key, draft);
   }
 
   host.addEventListener('click', (event) => {
@@ -305,10 +392,12 @@
       case 'state':
         state = data;
         unavailable = undefined;
+        reconcile(state.main);
+        if (state.child?.note) reconcile(state.child.note);
         draw();
         break;
       case 'notice':
-        notify(data.message, data.error);
+        if (!state?.focusReading) notify(data.message, data.error);
         break;
       case 'unavailable':
         unavailable = data;
@@ -324,6 +413,13 @@
       case 'replaceLink':
         for (const draft of drafts.values()) {
           draft.body = draft.body.replaceAll(data.temporary, data.permanent);
+          const history = histories.get(draft.key);
+          for (const item of [...(history?.undo ?? []), ...(history?.redo ?? [])]) {
+            const move = (offset) => item.body.slice(0, offset).replaceAll(data.temporary, data.permanent).length;
+            item.start = move(item.start);
+            item.end = move(item.end);
+            item.body = item.body.replaceAll(data.temporary, data.permanent);
+          }
           const field = editors.get(draft.key);
           if (field) {
             const start = field.selectionStart;

@@ -57,6 +57,7 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
 .markdown { overflow-wrap: anywhere; }
 .markdown > * { margin: 0 0 10px; }
 .markdown :is(h1, h2, h3) { margin-top: 12px; }
+#workspace[data-focus-reading="true"] .markdown > :first-child { margin-top: 0; }
 .markdown ul, .markdown ol { padding-inline-start: 22px; }
 .markdown :is(pre, code) { font-family: var(--vscode-editor-font-family, monospace); font-size: .98em; }
 .markdown code { background: var(--vscode-textCodeBlock-background); padding-inline: 3px; border-radius: 2px; }

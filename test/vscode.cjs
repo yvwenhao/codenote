@@ -76,6 +76,27 @@ async function run() {
   await controller.openRef(folder.uri, { libraryId: fn.libraryId, noteId: fn.id });
   assert.equal(controller.desktop.cards.size, 2);
   assert.equal(vscode.window.activeTextEditor.document.uri.toString(), file.toString());
+  const entries = [...controller.desktop.cards.values()];
+  assert.notEqual(entries[0].accent, entries[1].accent);
+  const snapshots = new Map();
+  for (const card of entries) {
+    const send = card.panel.send.bind(card.panel);
+    card.panel.send = (message) => {
+      if (message.type === 'state') snapshots.set(card.key, message);
+      return send(message);
+    };
+  }
+  await panel.handle({ type: 'mode', key: panel.main.key, mode: 'edit' });
+  await panel.handle({ type: 'edit', key: panel.main.key, body: '# 未保存的草稿' });
+  await vscode.commands.executeCommand('codenote.focusReading');
+  assert.equal(controller.modeItems()[1].description, '当前');
+  assert.ok(entries.every((card) => snapshots.get(card.key).focusReading));
+  assert.match(snapshots.get(entry.key).main.html, /<h1>未保存的草稿<\/h1>/);
+  await vscode.commands.executeCommand('codenote.editingMode');
+  assert.ok(entries.every((card) => !snapshots.get(card.key).focusReading));
+  assert.equal(snapshots.get(entry.key).main.mode, 'edit');
+  assert.equal(snapshots.get(entry.key).main.body, '# 未保存的草稿');
+  assert.deepEqual([...controller.desktop.cards.values()], entries, 'switching modes keeps both native windows and their drafts');
 
   await panel.handle({ type: 'edit', key: panel.main.key, body: '本地待合并的草稿。' });
   await workspace.update({ libraryId: saved.libraryId, noteId: saved.id }, {
@@ -98,7 +119,7 @@ async function run() {
   await panel.handle({ type: 'delete-confirm', key: panel.main.key });
   assert.equal(controller.desktop.cards.size, 1);
   assert.match((await workspace.get({ libraryId: fn.libraryId, noteId: fn.id })).body, /更新后的函数说明/);
-  console.log('Native VS Code editor and two real Windows note windows passed. Tables, C fences, tail position, and deletion verified.');
+  console.log('Two native notes kept their windows and drafts across both panel modes. Colored arrows, C fences, tables, and deletion verified.');
   for (const key of controller.desktop.cards.keys()) await controller.desktop.close(key);
 }
 module.exports = { run };
