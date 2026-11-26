@@ -12,17 +12,6 @@ async function main() {
     fs.copyFile(require.resolve('web-tree-sitter/web-tree-sitter.wasm'), path.join(wasm, 'web-tree-sitter.wasm')),
     fs.copyFile(path.join(path.dirname(require.resolve('tree-sitter-c/package.json')), 'tree-sitter-c.wasm'), path.join(wasm, 'tree-sitter-c.wasm'))
   ]);
-  if (!process.argv.includes('--cli-only')) {
-    await esbuild.build({
-      absWorkingDir: root, entryPoints: [{ in: 'media/reader.mjs', out: 'reader' },
-        { in: 'monaco-editor/editor/editor.worker.js', out: 'reader.worker' }],
-      bundle: true, outdir: path.join(dist, 'reader'), format: 'iife', platform: 'browser',
-      target: 'chrome120', loader: { '.ttf': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl' },
-      minify: true, legalComments: 'linked', logLevel: 'info'
-    });
-    const monaco = path.join(root, 'node_modules', 'monaco-editor');
-    await fs.copyFile(path.join(monaco, 'LICENSE'), path.join(dist, 'reader', 'Monaco-LICENSE.txt'));
-  }
   const entries = [{ in: 'src/cli.cjs', out: 'cli' }];
   if (!process.argv.includes('--cli-only')) entries.push({ in: 'src/extension.cjs', out: 'extension' });
   await esbuild.build({

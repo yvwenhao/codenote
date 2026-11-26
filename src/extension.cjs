@@ -8,7 +8,7 @@ const { CodeNoteError, hash, normalize, offsetAt, linesOf } = require('./core/an
 const { relative, within, isInside } = require('./core/storage.cjs');
 const { definitionTarget, occurrenceView } = require('./core/c-source.cjs');
 const { NotePanel } = require('./panel.cjs');
-const { VIEW_TYPE, ReadingSession, selectionFromEditor } = require('./reader.cjs');
+const { DesktopNotes } = require('./desktop-notes.cjs');
 
 const plainPosition = (position) => ({ line: position.line, character: position.character });
 const plainRange = (range) => ({ start: plainPosition(range.start), end: plainPosition(range.end) });
@@ -21,8 +21,7 @@ class Controller {
     this.context = context;
     this.workspaces = new Map();
     this.panels = new Map();
-    this.readings = new Map();
-    this.pendingReadings = new Map();
+    this.desktop = new DesktopNotes(this);
     this.lastEditors = new Map();
     this.virtual = new Map();
     this.events = new vscode.EventEmitter();
@@ -32,7 +31,7 @@ class Controller {
     const commands = {
       init: (uri) => this.init(uri),
       range: () => this.openRange(),
-      reader: (uri) => this.openActiveReading(uri),
+      'desktop.message': (payload) => this.desktop.message(payload),
       function: () => this.openFunction(),
       browse: () => vscode.commands.executeCommand('codenote.notes.focus'),
       review: () => this.pickNote('review'),
@@ -50,9 +49,6 @@ class Controller {
     }
     context.subscriptions.push(
       this.events, this.treeEvents,
-      vscode.window.registerCustomEditorProvider(VIEW_TYPE, {
-        resolveCustomTextEditor: (document, panel) => this.resolveReading(document, panel)
-      }, { webviewOptions: { retainContextWhenHidden: true }, supportsMultipleEditorsPerDocument: false }),
       vscode.workspace.registerTextDocumentContentProvider('codenote-diff', {
         provideTextDocumentContent: (uri) => this.virtual.get(uri.path)?.text ?? ''
       }),
@@ -65,7 +61,14 @@ class Controller {
         onDidChangeCodeLenses: this.events.event,
         provideCodeLenses: (document, token) => this.codeLenses(document, token)
       }),
-      vscode.window.onDidChangeActiveTextEditor((editor) => this.recordEditor(editor)),
+      vscode.window.onDidChangeActiveTextEditor((editor) => {
+        this.recordEditor(editor);
+        void this.desktop.paint();
+      }),
+      vscode.window.onDidChangeTextEditorVisibleRanges(() => { if (this.desktop.active) void this.desktop.paint(); }),
+      vscode.workspace.onDidChangeTextDocument(({ document }) => {
+        if (this.desktop.active && document === vscode.window.activeTextEditor?.document) void this.desktop.paint();
+      }),
       vscode.workspace.onDidChangeWorkspaceFolders(() => this.changed(true)),
       vscode.workspace.onDidSaveTextDocument((doc) => {
         if (cFile(doc.uri.fsPath) || /[\\/]\.code_note[\\/]/.test(doc.uri.fsPath)) this.changed();
@@ -73,7 +76,7 @@ class Controller {
       { dispose: () => {
         clearTimeout(this.timer);
         for (const panel of this.panels.values()) panel.dispose();
-        for (const reading of this.readings.values()) reading.panel.dispose();
+        this.desktop.dispose();
       } }
     );
     for (const pattern of ['**/*.{c,h}', '**/.code_note/**']) {
@@ -140,51 +143,14 @@ class Controller {
     return library;
   }
 
-  async resolveReading(document, panel) {
-    const { workspace } = await this.workspaceFor(document.uri);
-    const key = document.uri.toString();
-    const pending = this.pendingReadings.get(key);
-    this.pendingReadings.delete(key);
-    const reading = new ReadingSession(this, workspace, document, panel, pending?.start);
-    this.readings.set(key, reading);
-    for (const item of pending?.notes ?? []) await reading.addCard(item.request, item.presentation);
-    return reading;
-  }
-
-  closedReading(reading) {
-    const key = reading.document.uri.toString();
-    if (this.readings.get(key) === reading) this.readings.delete(key);
-  }
-
-  async openReading(uri, request, start, presentation) {
-    if (!cFile(uri.fsPath)) throw new CodeNoteError('NOT_C_SOURCE', 'CodeNote 源码视图只支持 C 源码和头文件。');
-    const key = uri.toString();
-    const existing = this.readings.get(key);
-    if (existing) {
-      existing.panel.reveal(existing.panel.viewColumn, false);
-      if (start?.selection && !request) await existing.send({ type: 'reader-reveal', range: start.selection });
-      if (request) await existing.enqueue(() => existing.addCard(request, presentation));
-      return existing;
-    }
-    const pending = this.pendingReadings.get(key) ?? { start, notes: [] };
-    if (request) pending.notes.push({ request, presentation });
-    this.pendingReadings.set(key, pending);
-    await vscode.commands.executeCommand('vscode.openWith', uri, VIEW_TYPE, vscode.ViewColumn.Active);
-    return this.readings.get(key);
-  }
-
-  async openActiveReading(uri) {
-    const editor = vscode.window.activeTextEditor;
-    const target = uri instanceof vscode.Uri ? uri : editor?.document.uri;
-    if (!target) throw new CodeNoteError('NO_EDITOR', '先打开 C 源码。');
-    return this.openReading(target, undefined, editor?.document.uri.toString() === target.toString() ? selectionFromEditor(editor) : undefined);
+  async openInWindow(workspace, request, presentation) {
+    if (await this.desktop.open(workspace, request, presentation)) return;
+    await this.panel(workspace).open(request);
   }
 
   async openNote(workspace, note) {
-    if (note.source.state === 'missing') return this.panel(workspace).open({ note });
-    const uri = vscode.Uri.file(within(workspace.root, note.source.file));
-    const start = note.source.range ?? note.source.candidate?.range ?? note.anchor.range;
-    return this.openReading(uri, { note }, { selection: start, topLine: Math.max(0, start.start.line - 4) });
+    if (note.source.range) await this.reveal(workspace, note.source.file, note.source.range);
+    return this.openInWindow(workspace, { note });
   }
 
   async rangeRequest(workspace, selection) {
@@ -199,7 +165,7 @@ class Controller {
     const { workspace } = await this.workspaceFor(editor?.document.uri);
     const selection = await this.currentSelection(workspace, editor);
     const request = await this.rangeRequest(workspace, selection);
-    if (request) return this.openReading(editor.document.uri, request, selectionFromEditor(editor));
+    if (request) return this.openInWindow(workspace, request, selection);
   }
 
   async openFunction() {
@@ -223,7 +189,7 @@ class Controller {
     }
     const found = await workspace.resolveFunction(source.file, selection);
     const request = await this.chooseFunction(workspace, found);
-    if (request) return this.openReading(editor.document.uri, request, selectionFromEditor(editor),
+    if (request) return this.openInWindow(workspace, request,
       { file: found.here.file, range: found.here.anchorRange, sourceRevision: found.here.sourceRevision });
   }
 
@@ -373,7 +339,10 @@ class Controller {
     const source = await workspace.readSource(file);
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(within(workspace.root, source.file)));
     const target = editorRange(range);
-    const editor = await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.One, selection: target, preserveFocus: true });
+    const active = vscode.window.activeTextEditor;
+    const editor = await vscode.window.showTextDocument(document, {
+      viewColumn: active?.viewColumn ?? vscode.ViewColumn.Active, selection: target, preserveFocus: true
+    });
     editor.selection = new vscode.Selection(target.start, target.end);
     editor.revealRange(target, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
     this.recordEditor(editor);
@@ -448,7 +417,7 @@ class Controller {
       for (const panel of this.panels.values()) {
         panel.queue = panel.queue.then(() => panel.refresh()).catch((error) => panel.report(error));
       }
-      for (const reading of this.readings.values()) reading.enqueue(() => reading.refresh());
+      if (this.desktop.cards.size) void this.desktop.refresh().catch((error) => vscode.window.showErrorMessage(error.message));
     }, 180);
   }
 }

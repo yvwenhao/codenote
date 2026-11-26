@@ -4,15 +4,14 @@ CodeNote 给 C 源码加一层独立的阅读笔记。VS Code、CLI 和 MCP 使�
 
 ## 在 VS Code 里使用
 
-1. 安装本项目构建的 VSIX，打开本地或 Remote SSH 的 C 工作区。Remote SSH 窗口中需要把扩展安装到对应的远端工作区。
-2. 打开一个 C 文件，运行「CodeNote: 打开源码阅读视图」。原生编辑器里的 CodeNote 标记和笔记右键命令也会打开对应源码的阅读视图。
-3. 源码区使用 Monaco，可以选择、编辑、查找和保存同一份文件。字体、字号、主题颜色、缩进和折行跟随 VS Code 设置。工具栏的「原生编辑器」可以带着光标回到常规源码编辑。
-4. 可以同时打开多张笔记，拖动每张卡片的标题栏即可挪位置。箭头指向关联代码，点击卡片时会淡淡高亮那一段。源码区可以按住 Ctrl+F 查找，按 Ctrl+S 保存。
-5. 在卡片里切换 Markdown 编辑与阅读，可以粘贴截图。「插入函数引用」只列出当前笔记选区里出现的函数，选好后从正文入口展开或编辑函数笔记。
-6. 卡片工具栏的「删除笔记」可以删除一篇选区或函数笔记。函数笔记删除前会列出已检查的库与引用。
-7. 需要复核时可以从活动栏的 CodeNote 打开笔记，对照源码快照、确认候选或重新选区。保存冲突会列出草稿及磁盘中最新的内容，用户手动合并后保存。
+1. 在 Windows 的本地 VS Code 窗口安装 CodeNote Windows 浮窗 VSIX。它使用本机的 Microsoft Edge WebView2 Runtime。
+2. 在打开 C 工程的 VS Code 窗口安装 CodeNote 工作区 VSIX。使用 Remote SSH 时，在对应 SSH 窗口安装工作区包。
+3. 从原生 C 源码上的笔记标记或右键菜单打开笔记。每篇笔记是一个独立的 Windows 窗口，可以拖标题栏和拉边缘调整尺寸。
+4. 点击浮窗会淡淡高亮它关联的代码。VS Code 在第一行有内容的关联源码末尾绘制箭头尖端。能从辅助功能接口确认可见文字位置、且水平引线落在同一编辑区右侧空白处时，也会显示通向浮窗的引线。
+5. 在浮窗里切换 Markdown 编辑与阅读，可以粘贴截图。表格可横向滚动，带 c 标记的代码块有 C 语法高亮。「插入函数引用」只列出当前笔记选区内的函数。
+6. 工具栏可以删除选区或函数笔记。删除函数笔记前会列出已检查的库与引用。需要复核的笔记在 CodeNote 笔记库里能找到。
 
-CodeNote 源码视图会调用 VS Code 提供的定义、引用、悬停、补全与诊断。某些调试操作和其他扩展的编辑器界面仍从原生编辑器使用。
+工作区扩展会在 Windows 浮窗不可用时用侧边笔记编辑器打开，VS Code 的 C 文件保持原生打开方式。
 
 所有 .code_note/ 都使用同一种格式。右击你要管理的目录，选择「初始化 CodeNote 库」。新笔记从源码所在目录向工作区根查找最近的库。已有笔记和引用按原来的 ID 打开。首个笔记保存时如果还没有库，将在工作区根初始化。
 
@@ -26,8 +25,9 @@ CodeNote 源码视图会调用 VS Code 提供的定义、引用、悬停、补�
 pnpm install --frozen-lockfile
 pnpm build
 pnpm test
+pnpm package:windows
 pnpm test:extension
-pnpm exec vsce package --no-dependencies --out dist/codenote-0.2.0.vsix
+pnpm exec vsce package --no-dependencies --out dist/codenote-0.3.0.vsix
 node scripts/package-cli.cjs
 ~~~
 

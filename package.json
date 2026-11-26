@@ -2,7 +2,7 @@
   "name": "codenote",
   "displayName": "CodeNote",
   "publisher": "codenote-local",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "UNLICENSED",
   "description": "在 C 源码旁写、引用和复核笔记。支持本地、SSH、CLI 与 MCP。",
   "categories": [
@@ -67,11 +67,6 @@
         "command": "codenote.refresh",
         "title": "刷新笔记库",
         "category": "CodeNote"
-      },
-      {
-        "command": "codenote.reader",
-        "title": "打开源码阅读视图",
-        "category": "CodeNote"
       }
     ],
     "menus": {
@@ -80,11 +75,6 @@
           "command": "codenote.init",
           "when": "explorerResourceIsFolder",
           "group": "navigation@30"
-        },
-        {
-          "command": "codenote.reader",
-          "when": "resourceExtname == .c || resourceExtname == .h",
-          "group": "navigation@29"
         }
       ],
       "editor/context": [
@@ -97,11 +87,6 @@
           "command": "codenote.function",
           "when": "(resourceExtname == .c || resourceExtname == .h)",
           "group": "navigation@31"
-        },
-        {
-          "command": "codenote.reader",
-          "when": "resourceExtname == .c || resourceExtname == .h",
-          "group": "navigation@29"
         }
       ],
       "view/title": [
@@ -139,32 +124,19 @@
         "view": "codenote.notes",
         "contents": "从 C 代码选区或函数开始写笔记。\n[初始化 CodeNote 库](command:codenote.init)"
       }
-    ],
-    "customEditors": [
-      {
-        "viewType": "codenote.reader",
-        "displayName": "CodeNote 源码阅读",
-        "selector": [
-          {
-            "filenamePattern": "*.c"
-          },
-          {
-            "filenamePattern": "*.h"
-          }
-        ],
-        "priority": "option"
-      }
     ]
   },
   "scripts": {
     "build": "node scripts/build.cjs",
-    "test": "node --test test/core.test.cjs test/mcp.test.cjs",
+    "test": "node --test test/core.test.cjs test/mcp.test.cjs test/markdown.test.cjs",
     "package:vsix": "pnpm build && vsce package --no-dependencies",
-    "test:extension": "node scripts/test-extension.cjs"
+    "test:extension": "node scripts/test-extension.cjs",
+    "package:windows": "node scripts/package-windows.cjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "markdown-it": "15.0.3",
+    "prismjs": "1.30.0",
     "proper-lockfile": "4.1.2",
     "tree-sitter-c": "0.24.1",
     "web-tree-sitter": "0.27.2",
@@ -172,7 +144,6 @@
   },
   "devDependencies": {
     "@vscode/vsce": "4.1.1",
-    "esbuild": "0.28.2",
-    "monaco-editor": "0.58.0"
+    "esbuild": "0.28.2"
   }
 }

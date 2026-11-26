@@ -1,0 +1,59 @@
+:root {
+  color-scheme: dark;
+  --vscode-font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+  --vscode-font-size: 13px;
+  --vscode-editor-font-family: Consolas, monospace;
+  --vscode-editor-background: #202123;
+  --vscode-editor-foreground: #e1e5e9;
+  --vscode-descriptionForeground: #aeb7c0;
+  --vscode-panel-border: #444a50;
+  --vscode-input-background: #292b2e;
+  --vscode-input-placeholderForeground: #aeb7c0;
+  --vscode-button-secondaryBackground: #363a40;
+  --vscode-button-secondaryHoverBackground: #474e56;
+  --vscode-button-background: #176a9d;
+  --vscode-button-hoverBackground: #247db1;
+  --vscode-button-foreground: #fff;
+  --vscode-errorForeground: #ffaaa2;
+  --vscode-badge-background: #314857;
+  --vscode-badge-foreground: #dfe6ed;
+  --vscode-editor-inactiveSelectionBackground: #324851;
+  --vscode-textLink-foreground: #93c9f4;
+  --vscode-textCodeBlock-background: #191a1d;
+  --vscode-editorWidget-background: #292b2e;
+  --vscode-list-hoverBackground: #25282b;
+  --vscode-focusBorder: #7db8e4;
+  --vscode-editorWarning-foreground: #dec489;
+  --codenote-token-comment: #98ae8e;
+  --codenote-token-keyword: #8bc1e9;
+  --codenote-token-string: #e5ad90;
+  --codenote-token-function: #e4daab;
+  --codenote-token-number: #bdd3a9;
+}
+:root.light {
+  color-scheme: light;
+  --vscode-editor-background: #fff;
+  --vscode-editor-foreground: #23262b;
+  --vscode-descriptionForeground: #555d66;
+  --vscode-panel-border: #cbd1d7;
+  --vscode-input-background: #f7f8f9;
+  --vscode-input-placeholderForeground: #5e6670;
+  --vscode-button-secondaryBackground: #e9edf1;
+  --vscode-button-secondaryHoverBackground: #dbe3ea;
+  --vscode-errorForeground: #a9221e;
+  --vscode-badge-background: #dbe9f2;
+  --vscode-badge-foreground: #203d53;
+  --vscode-editor-inactiveSelectionBackground: #dfeafa;
+  --vscode-textLink-foreground: #175982;
+  --vscode-textCodeBlock-background: #f3f5f7;
+  --vscode-editorWidget-background: #f1f4f6;
+  --vscode-list-hoverBackground: #f8f9fa;
+  --vscode-focusBorder: #3675a4;
+  --vscode-editorWarning-foreground: #8e5c00;
+  --codenote-token-comment: #52724d;
+  --codenote-token-keyword: #175998;
+  --codenote-token-string: #984822;
+  --codenote-token-function: #755f22;
+  --codenote-token-number: #42652f;
+}
+#notebook { margin: 0; max-width: none; padding: 12px 14px; }

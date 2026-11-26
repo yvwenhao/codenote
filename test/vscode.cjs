@@ -3,6 +3,7 @@ const vscode = require('vscode');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const { makeAsset } = require('../src/core/storage.cjs');
+const { codeTail } = require('../src/desktop-notes.cjs');
 
 async function run() {
   const extension = vscode.extensions.getExtension('codenote-local.codenote');
@@ -15,66 +16,70 @@ async function run() {
   editor.selection = new vscode.Selection(2, 0, 3, document.lineAt(3).text.length);
   const initialized = await vscode.commands.executeCommand('codenote.init', folder.uri);
   assert.ok(initialized.id);
+
+  const companion = vscode.extensions.getExtension('codenote-local.codenote-windows');
+  assert.ok(companion, 'Windows extension is present in the isolated host');
+  await companion.activate();
+  for (let attempt = 0; !vscode.window.state.focused && attempt < 40; attempt++) await new Promise((resolve) => setTimeout(resolve, 100));
   await vscode.commands.executeCommand('codenote.range');
   const { workspace } = await controller.workspaceFor(file);
-  const reading = controller.readings.get(file.toString());
-  assert.ok(reading, 'the native context action opens the custom editor');
-  for (let attempt = 0; !reading.ready && attempt < 60; attempt++) await new Promise((resolve) => setTimeout(resolve, 100));
-  assert.ok(reading.ready, 'the bundled Monaco Webview starts in the real VS Code host');
-  const rangeCard = [...reading.cards.values()][0];
-  const panel = rangeCard.session;
+  const entry = [...controller.desktop.cards.values()][0];
+  assert.ok(entry, 'Opening a note creates a Windows card: ' + JSON.stringify({ why: controller.desktop.lastOpenError, focused: vscode.window.state.focused, activeUri: vscode.window.activeTextEditor?.document.uri.toString(), fallback: controller.panels.size }));
+  const panel = entry.panel;
   assert.equal(panel.main.kind, 'range');
+  assert.equal(vscode.window.activeTextEditor.document.uri.toString(), file.toString());
+  const tail = codeTail(document.getText(), panel.main.request.range);
+  assert.equal(tail.line, 2);
+  assert.equal(tail.tail, document.lineAt(2).text.length);
+  assert.match(tail.text, /fcntl\(fd, F_GETFD\);$/);
+
   const found = await workspace.resolveFunction(file.fsPath, { name: 'fcntl', line: 3 });
   const fn = await workspace.ensureFunction(found.candidates[0], { libraryRoot: '.', body: '# fcntl\n\n通用函数资料。' });
   const link = '[fcntl()](codenote:fn/' + fn.libraryId + '/' + fn.id + ')';
-  await panel.handle({ type: 'edit', key: panel.main.key, body: '# 两行选区\n\n这里用到 ' + link + '。' });
+  const content = '# 两行选区\n\n这里用到 ' + link + '。\n\n| 调用 | 含义 |\n| --- | --- |\n| fcntl | 读取标志 |\n\n~~~c\nint flags = fcntl(fd, F_GETFD);\n~~~';
+  await panel.handle({ type: 'edit', key: panel.main.key, body: content });
   await panel.handle({ type: 'mode', key: panel.main.key, mode: 'read' });
-  const html = await panel.render(panel.main);
-  assert.match(html, /data-reference="codenote:fn/);
+  const rendered = await panel.render(panel.main);
+  assert.match(rendered, /data-reference="codenote:fn/);
+  assert.match(rendered, /<thead>/);
+  assert.match(rendered, /token keyword">int/);
   await panel.handle({ type: 'reference', href: link.slice(link.indexOf('codenote:'), -1), marker: '1' });
   assert.match(panel.child.draft.body, /通用函数资料/);
-
   await panel.handle({ type: 'edit', key: panel.child.draft.key, body: '更新后的函数说明。' });
   await panel.handle({ type: 'save', key: panel.child.draft.key });
   assert.equal((await workspace.get({ libraryId: fn.libraryId, noteId: fn.id })).body, '更新后的函数说明。');
   assert.equal(panel.main.note, undefined);
   const asset = makeAsset(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j398AAAAASUVORK5CYII=', 'base64'));
   panel.main.assets.set(asset.name, asset);
-  await panel.handle({ type: 'edit', key: panel.main.key, body: panel.main.body + '\n\n![截图](' + asset.relativePath + ')' });
+  await panel.handle({ type: 'edit', key: panel.main.key, body: content + '\n\n![截图](' + asset.relativePath + ')' });
   await panel.handle({ type: 'save', key: panel.main.key });
-  assert.ok(panel.main.note.id);
   const saved = panel.main.note;
   assert.match(saved.body, /^# 两行选区/);
-  const direct = await controller.codeLenses(document);
   const lenses = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', file, 10);
-  assert.ok(lenses.some((lens) => lens.command?.title.includes('两行选区')), JSON.stringify({ direct: direct.map(x => x.command?.title), actual: lenses.map(x => x.command?.title), state: saved.source.state, language: document.languageId, dirty: document.isDirty, scheme: file.scheme }));
-  const opened = await vscode.commands.executeCommand('codenote.open', folder.uri, { libraryId: saved.libraryId, noteId: saved.id });
-  assert.match(opened.body, /assets/);
-  assert.match(await panel.render(panel.main), /<img src="https?:/);
+  assert.ok(lenses.some((lens) => lens.command?.title.includes('两行选区')));
+  assert.match(await panel.render(panel.main), /<img src="data:image\/png;base64,/);
+  if (process.env.CODENOTE_PREVIEW_OK) {
+    console.log('CODE_NOTE_VISUAL_READY');
+    for (let attempt = 0; attempt < 110; attempt++) {
+      if (await fs.stat(process.env.CODENOTE_PREVIEW_OK).then(() => true, () => false)) break;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
   await controller.openRef(folder.uri, { libraryId: fn.libraryId, noteId: fn.id });
-  assert.equal(reading.cards.size, 2);
-  const original = document.getText();
-  await reading.handle({ type: 'reader-edit', id: 1, version: document.version, change: { from: 0, to: 0, text: '// Monaco edit\n' } });
-  assert.equal(document.getText(), '// Monaco edit\n' + original);
-  await reading.handle({ type: 'reader-save', version: document.version });
-  assert.equal(await fs.readFile(file.fsPath, 'utf8'), '// Monaco edit\n' + original);
-  await panel.refresh();
-  const picker = await workspace.functionsInRange(panel.main.note.source);
-  assert.deepEqual(picker.map((item) => item.name), ['fcntl']);
-  const current = panel.main.note;
+  assert.equal(controller.desktop.cards.size, 2);
+  assert.equal(vscode.window.activeTextEditor.document.uri.toString(), file.toString());
 
   await panel.handle({ type: 'edit', key: panel.main.key, body: '本地待合并的草稿。' });
   await workspace.update({ libraryId: saved.libraryId, noteId: saved.id }, {
-    expectedRevision: current.revision, expectedSourceRevision: current.source.sourceRevision, body: '来自 CLI 的已保存修改。'
+    expectedRevision: saved.revision, expectedSourceRevision: saved.source.sourceRevision, body: '来自 CLI 的已保存修改。'
   });
   await panel.refresh();
   assert.match(panel.main.conflict.latest.body, /CLI/);
   assert.equal(panel.main.body, '本地待合并的草稿。');
-  const diff = await panel.description(panel.main);
-  assert.match(diff.conflict.latest, /CLI/);
   await panel.handle({ type: 'edit', key: panel.main.key, body: '来自 CLI 的已保存修改。合并本地草稿。' });
   await panel.handle({ type: 'saveMerged', key: panel.main.key });
   assert.match(panel.main.note.body, /合并本地/);
+
   await fs.writeFile(file.fsPath, (await fs.readFile(file.fsPath, 'utf8')).replace('FD_CLOEXEC', '0'));
   await panel.refresh();
   assert.equal(panel.main.note.source.state, 'review');
@@ -83,11 +88,9 @@ async function run() {
   await panel.handle({ type: 'delete', key: panel.main.key });
   assert.equal(panel.confirmation.kind, 'range');
   await panel.handle({ type: 'delete-confirm', key: panel.main.key });
-  assert.equal(reading.cards.size, 1);
+  assert.equal(controller.desktop.cards.size, 1);
   assert.match((await workspace.get({ libraryId: fn.libraryId, noteId: fn.id })).body, /更新后的函数说明/);
-  await reading.native({ start: { line: 2, character: 0 }, end: { line: 2, character: 0 } }, 0);
-  assert.equal(vscode.window.activeTextEditor?.document.uri.toString(), file.toString());
-  assert.equal(vscode.window.activeTextEditor.selection.active.line, 2);
-  console.log('VS Code Monaco reader, shared source save, two cards, scoped picker, and range deletion passed.');
+  console.log('Native VS Code editor and two real Windows note windows passed. Tables, C fences, tail position, and deletion verified.');
+  for (const key of controller.desktop.cards.keys()) await controller.desktop.close(key);
 }
 module.exports = { run };

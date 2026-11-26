@@ -104,3 +104,19 @@ summary { cursor: pointer; color: var(--vscode-descriptionForeground); }
   #notebook { padding-inline: 12px; }
   h1 { font-size: 19px; }
 }
+
+.markdown-table { max-width: 100%; overflow-x: auto; }
+.markdown table { border-collapse: collapse; width: max-content; min-width: min(100%, 320px); }
+.markdown th, .markdown td { padding: 5px 9px; border: 1px solid var(--vscode-panel-border); text-align: start; vertical-align: top; }
+.markdown th { background: var(--vscode-editorWidget-background, var(--vscode-textCodeBlock-background)); }
+.markdown td { max-width: 280px; overflow-wrap: anywhere; }
+.markdown tr:nth-child(even) td { background: var(--vscode-list-hoverBackground); }
+.markdown pre { max-width: 100%; overflow-x: auto; white-space: pre; tab-size: 4; border-radius: 3px; }
+.markdown .token.comment { color: var(--codenote-token-comment, var(--vscode-descriptionForeground)); }
+.markdown .token.keyword, .markdown .token.directive { color: var(--codenote-token-keyword, var(--vscode-textLink-foreground)); }
+.markdown .token.string, .markdown .token.char { color: var(--codenote-token-string, #ce9178); }
+.markdown .token.function { color: var(--codenote-token-function, #dcdcaa); }
+.markdown .token.number, .markdown .token.constant { color: var(--codenote-token-number, #b5cea8); }
+.markdown .align-left { text-align: left; }
+.markdown .align-center { text-align: center; }
+.markdown .align-right { text-align: right; }

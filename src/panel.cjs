@@ -3,31 +3,11 @@
 const vscode = require('vscode');
 const path = require('node:path');
 const { randomUUID, randomBytes } = require('node:crypto');
-const MarkdownIt = require('markdown-it');
-const { CodeNoteError, capture } = require('./core/anchors.cjs');
+const { CodeNoteError } = require('./core/anchors.cjs');
 const { refOf, refKey, functionLink } = require('./core/workspace.cjs');
 const { functionReference, makeAsset, assetPath } = require('./core/storage.cjs');
 
-const markdown = new MarkdownIt({ html: false, linkify: false });
-const assetPattern = /^\.\.\/assets\/([0-9a-f]{64}\.(png|jpg|gif|webp))$/;
-const draftPattern = /^codenote:draft\/([0-9a-f-]{36})$/;
-const escape = markdown.utils.escapeHtml;
-
-markdown.renderer.rules.link_open = (tokens, index, _options, env) => {
-  const href = tokens[index].attrGet('href') ?? '';
-  if (functionReference(href) || draftPattern.test(href)) {
-    const marker = String(++env.reference);
-    return '<a href="#" role="button" class="function-ref" data-reference="' + escape(href) + '" data-marker="' + marker + '" data-line="' + (tokens[index].meta?.line ?? 1) +
-      '" aria-expanded="false">';
-  }
-  return /^https?:\/\//i.test(href) ? '<a href="#" data-external="' + escape(href) + '">' : '<a>';
-};
-markdown.renderer.rules.image = (tokens, index, _options, env) => {
-  const token = tokens[index];
-  const src = env.images.get(token.attrGet('src'));
-  const alt = token.content || '截图';
-  return src ? '<img src="' + escape(src) + '" alt="' + escape(alt) + '">' : '<span class="muted">[' + escape(alt) + ']</span>';
-};
+const { assetPattern, draftPattern, parseMarkdown, renderMarkdown } = require('./markdown.cjs');
 
 class NotePanel {
   constructor(context, workspace, controller, surface) {
@@ -160,14 +140,7 @@ class NotePanel {
 
   async render(draft) {
     const images = new Map();
-    const tokens = markdown.parse(draft.body, {});
-    const sources = new Set();
-    for (const token of tokens) {
-      for (const child of token.children ?? []) {
-        if (child.type === 'image') sources.add(child.attrGet('src'));
-        if (child.type === 'link_open') child.meta = { line: (token.map?.[0] ?? 0) + 1 };
-      }
-    }
+    const { tokens, images: sources } = parseMarkdown(draft.body);
     for (const src of sources) {
       const match = assetPattern.exec(src || '');
       if (!match) continue;
@@ -178,10 +151,13 @@ class NotePanel {
       } else if (draft.note) {
         const library = await this.workspace.libraryById(draft.note.libraryId);
         const file = await assetPath(library, name);
-        if (file) images.set(src, this.panel.webview.asWebviewUri(vscode.Uri.file(file)).toString());
+        if (file) {
+          const image = this.panel.imageUri ? await this.panel.imageUri(file, extension) : this.panel.webview.asWebviewUri(vscode.Uri.file(file)).toString();
+          if (image) images.set(src, image);
+        }
       }
     }
-    return markdown.renderer.render(tokens, markdown.options, { images, reference: 0 });
+    return renderMarkdown(tokens, images);
   }
 
   async description(draft) {
