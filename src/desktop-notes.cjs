@@ -118,6 +118,7 @@ class DesktopNotes {
     }
     entry.presentation = presentation;
     entry.editor = openingEditor;
+    entry.anchorSignature = undefined;
     const title = request.note?.title ?? (request.kind === 'function' ? request.target.name + '()' : path.basename(request.file));
     const sourceTitle = path.basename(openingEditor?.document.uri.fsPath ?? presentation?.file ?? request.note?.source.file ?? request.target?.file ?? request.file);
     entry.opening = this.showCard(entry, request, { key: entry.key, title, sourceTitle, theme: this.theme(), accent: accents[entry.accent] });

@@ -29,10 +29,6 @@ namespace CodeNoteWindows {
             if (!probing && attempts == 0 && markers.Count < targets.Count) StartSearch();
         }
 
-        public void Raise() {
-            if (line.IsShowing) Native.RaiseWindow(line.Handle);
-        }
-
         public async void Tick(IntPtr activeOwner, IEnumerable<NoteWindow> notes) {
             var matching = notes.Where(note => activeOwner != IntPtr.Zero && note.OwnerCode == activeOwner && note.IsDisplayed && note.AnchorVisible)
                 .GroupBy(note => ArrowMarker.RgbOf(note.Accent)).Where(group => group.Count() == 1)
@@ -114,7 +110,7 @@ namespace CodeNoteWindows {
                 var route = Route(marker.Tail, window.Bounds, obstacles);
                 if (route != null) strokes.Add(new ConnectorStroke(window.Note.Accent, route));
             }
-            line.Connect(strokes);
+            line.Connect(strokes, owner);
         }
 
         internal static Point[] Route(Point tail, Rectangle window, IEnumerable<Rectangle> obstacles) {
@@ -212,11 +208,16 @@ namespace CodeNoteWindows {
             base.WndProc(ref message);
         }
 
-        public void Connect(IList<ConnectorStroke> screen) {
+        public void Connect(IList<ConnectorStroke> screen, IntPtr editor) {
             if (screen.Count == 0) {
-                if (IsShowing) { Native.HideOverlay(Handle); IsShowing = false; }
+                if (IsShowing) {
+                    Native.HideOverlay(Handle);
+                    Native.SetEditorOwner(Handle, IntPtr.Zero);
+                    IsShowing = false;
+                }
                 return;
             }
+            Native.SetEditorOwner(Handle, editor);
             var points = screen.SelectMany(stroke => stroke.Points).ToArray();
             var bounds = Rectangle.FromLTRB(points.Min(point => point.X) - 2, points.Min(point => point.Y) - 2,
                 points.Max(point => point.X) + 3, points.Max(point => point.Y) + 3);

@@ -43,7 +43,8 @@ namespace CodeNoteWindows {
         }
 
         [STAThread]
-        private static void Main() {
+        private static void Main(string[] args) {
+            if (args.Length == 1 && args[0] == "--editor") { WindowStackingTests.RunEditor(); return; }
             var orange = Color.FromArgb(233, 138, 82);
             var blue = Color.FromArgb(53, 166, 207);
             var orangeTail = new Point(681, 277);
@@ -80,6 +81,8 @@ namespace CodeNoteWindows {
             Console.WriteLine("Two note colors and the staggered window routes passed.");
             CheckViewportVisibility();
             Console.WriteLine("Viewport hiding and restoring retained the same native window and bounds.");
+            try { WindowStackingTests.Run(); }
+            catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
         }
     }
 }

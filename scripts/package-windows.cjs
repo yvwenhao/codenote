@@ -54,7 +54,8 @@ async function main() {
   if (process.argv.includes('--test-connectors')) {
     const tests = path.join(native, 'CodeNote.ConnectorTests.exe');
     run(compiler, ['/nologo', '/target:exe', '/platform:x64', '/main:CodeNoteWindows.ConnectorTests', '/out:' + tests,
-      ...refs.map((file) => '/reference:' + file), ...nativeSources, path.join(root, 'test', 'windows-connectors.cs')]);
+      ...refs.map((file) => '/reference:' + file), ...nativeSources, path.join(root, 'test', 'windows-connectors.cs'),
+      path.join(root, 'test', 'windows-stacking.cs')]);
     run(tests, []);
     return;
   }

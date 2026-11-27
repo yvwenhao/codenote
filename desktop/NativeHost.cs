@@ -47,7 +47,6 @@ namespace CodeNoteWindows {
         private Task<CoreWebView2Environment> environment;
         private NoteWindow prepared;
         private NoteWindow current;
-        private IntPtr previousForeground;
         private bool quitting;
 
         public FloatHost(string assets, string profile, SynchronizationContext dispatcher, uint codeProcess) {
@@ -146,16 +145,17 @@ namespace CodeNoteWindows {
             if (window != null) window.CloseCommitted();
         }
 
-        private static void ShowNote(NoteWindow window) {
+        internal static void ShowNote(NoteWindow window) {
             if (!window.Visible) window.Show();
-            Native.RaiseWindow(window.Handle);
+            if (window.OwnerCode != IntPtr.Zero) Native.SetEditorOwner(window.Handle, window.OwnerCode);
+            Native.ShowAndRaise(window.Handle);
         }
 
         private async Task Open(string key, string title, string theme, string sourceTitle, string accent) {
             NoteWindow previous;
             if (notes.TryGetValue(key, out previous)) {
                 current = previous;
-                if (previous.IsDisplayed) Native.RaiseWindow(previous.Handle);
+                ShowNote(previous);
                 if (previous.Ready) Write(new { type = "ready", key = key });
                 return;
             }
@@ -228,19 +228,12 @@ namespace CodeNoteWindows {
                 }
             }
             if (activeGroup != IntPtr.Zero && Native.IsIconic(activeGroup)) activeGroup = IntPtr.Zero;
-            bool editorActivated = activeCode != IntPtr.Zero && activeCode == activeGroup && foreground != previousForeground;
-            previousForeground = foreground;
             foreach (var note in notes.Values) {
                 if (note.OwnerCode != IntPtr.Zero && !Native.IsWindow(note.OwnerCode)) note.Detach();
                 if (note.OwnerCode == IntPtr.Zero && activeCode != IntPtr.Zero) note.Attach(activeCode);
-                if (activeGroup != IntPtr.Zero && note.OwnerCode == activeGroup) {
-                    note.Follow(Native.Bounds(activeGroup));
-                    if (editorActivated && note != current && note.IsDisplayed) Native.RaiseWindow(note.Handle);
-                }
+                if (activeGroup != IntPtr.Zero && note.OwnerCode == activeGroup) note.Follow(Native.Bounds(activeGroup));
             }
-            if (editorActivated && current != null && current.OwnerCode == activeCode && current.IsDisplayed) Native.RaiseWindow(current.Handle);
             connector.Tick(activeGroup, notes.Values);
-            if (editorActivated) connector.Raise();
         }
 
         private void Quit() {
@@ -322,6 +315,7 @@ namespace CodeNoteWindows {
 
         protected override void OnHandleCreated(EventArgs e) {
             base.OnHandleCreated(e);
+            if (OwnerCode != IntPtr.Zero) Native.SetEditorOwner(Handle, OwnerCode);
             Native.StyleWindow(Handle, theme == "dark", Accent);
         }
 
@@ -380,11 +374,13 @@ namespace CodeNoteWindows {
         public void Attach(IntPtr owner) {
             OwnerCode = owner;
             editorBounds = Native.Bounds(owner);
+            if (IsHandleCreated) Native.SetEditorOwner(Handle, owner);
         }
 
         public void Detach() {
             OwnerCode = IntPtr.Zero;
             editorBounds = Rectangle.Empty;
+            if (IsHandleCreated) Native.SetEditorOwner(Handle, IntPtr.Zero);
         }
 
         public void Follow(Rectangle bounds) {
@@ -405,6 +401,13 @@ namespace CodeNoteWindows {
         }
 
         protected override void WndProc(ref Message message) {
+            const int showWindow = 0x0018, parentClosing = 1, parentOpening = 3;
+            if (message.Msg == showWindow && OwnerCode != IntPtr.Zero &&
+                (message.LParam == new IntPtr(parentClosing) || message.LParam == new IntPtr(parentOpening))) {
+                // Minimize/restore notifications must not override the editor's viewport decision.
+                message.Result = IntPtr.Zero;
+                return;
+            }
             const int captionDoubleClick = 0x00a3, caption = 2;
             if (message.Msg == captionDoubleClick && message.WParam == new IntPtr(caption)) {
                 RequestClose();
@@ -430,6 +433,9 @@ namespace CodeNoteWindows {
         private struct RectNative { public int left, top, right, bottom; }
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+        [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+        private static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint id);
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RectNative rect);
         [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out RectNative rect);
@@ -546,9 +552,15 @@ namespace CodeNoteWindows {
             return SetWindowPos(hwnd, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, noActivate | show | noOwnerZOrder);
         }
 
-        public static void RaiseWindow(IntPtr hwnd) {
-            const uint noSize = 0x1, noMove = 0x2, noActivate = 0x10, noOwnerZOrder = 0x0200;
-            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, noSize | noMove | noActivate | noOwnerZOrder);
+        public static void SetEditorOwner(IntPtr hwnd, IntPtr editor) {
+            const uint getOwner = 4;
+            const int ownerIndex = -8; // GWLP_HWNDPARENT sets the owner on a top-level window.
+            if (GetWindow(hwnd, getOwner) != editor) SetWindowLongPtr(hwnd, ownerIndex, editor);
+        }
+
+        public static void ShowAndRaise(IntPtr hwnd) {
+            const uint noSize = 0x1, noMove = 0x2, noActivate = 0x10, show = 0x40, noOwnerZOrder = 0x0200;
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, noSize | noMove | noActivate | noOwnerZOrder | show);
         }
 
         public static void SetViewportVisibility(IntPtr hwnd, IntPtr editor, bool visible) {
