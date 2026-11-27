@@ -30,6 +30,14 @@ function codeTail(text, selected) {
   return undefined;
 }
 
+function inViewport(editor, range) {
+  const before = (a, b) => a.line < b.line || (a.line === b.line && a.character < b.character);
+  return editor.visibleRanges.some(({ start, end }) => {
+    const startsOnEmptyLine = end.character === 0 && range.start.character === 0 && range.start.line === end.line;
+    return before(start, range.end) && (before(range.start, end) || startsOnEmptyLine);
+  });
+}
+
 class DesktopNotes {
   constructor(controller) {
     this.controller = controller;
@@ -143,7 +151,7 @@ class DesktopNotes {
   }
 
   schedulePaint() {
-    if (this.disposed || this.timer || (!this.active && !this.painted)) return;
+    if (this.disposed || this.timer || (!this.cards.size && !this.painted)) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
       this.paint();
@@ -160,44 +168,70 @@ class DesktopNotes {
     return source;
   }
 
-  findPlacement(entry) {
-    const draft = entry?.panel.main;
-    if (!draft) return undefined;
+  findPlacements(entry) {
+    const draft = entry.panel.main;
     const note = entry.panel.location(draft);
+    const locations = [entry.presentation, note].filter(Boolean);
     const visible = vscode.window.visibleTextEditors;
     const editors = new Set([vscode.window.activeTextEditor, entry.editor, ...visible]);
+    const placements = [];
+    let sourceOpen = false;
     const isFile = (editor, candidate) => candidate?.file &&
       path.relative(path.resolve(entry.workspace.root, candidate.file), editor.document.uri.fsPath) === '';
     for (const editor of editors) {
       if (!editor || !visible.includes(editor)) continue;
-      const candidates = [entry.presentation, note].filter((candidate) => isFile(editor, candidate));
+      const candidates = locations.filter((candidate) => isFile(editor, candidate));
       if (!candidates.length) continue;
+      sourceOpen = true;
       const source = this.sourceFor(editor.document);
       const verified = candidates.find((candidate) => candidate.range && candidate.sourceRevision === source.revision);
       const fallback = !verified && draft.note?.anchor && isFile(editor, note) ? locate(draft.note.anchor, source.text) : undefined;
       const range = verified?.range ?? fallback?.range;
       if (!range) continue;
       const endpoint = codeTail(source.text, range);
-      if (endpoint) return { editor, range, endpoint };
+      if (endpoint) placements.push({ editor, range, endpoint, signature: JSON.stringify([range, endpoint.range]) });
     }
-    return undefined;
+    // Keep a note available for manual review when its source location cannot be verified.
+    if (!placements.length && (sourceOpen || !note.range)) return undefined;
+    return placements;
   }
 
   paint() {
     if (this.disposed) return;
+    for (const entry of this.cards.values()) {
+      if (entry.panel.main) entry.placements = this.findPlacements(entry);
+    }
+    this.syncViewport();
+  }
+
+  syncViewport() {
+    if (this.disposed) return;
     const visible = vscode.window.visibleTextEditors;
     for (const entry of this.cards.values()) {
-      const next = this.findPlacement(entry);
+      if (!entry.panel.main) continue;
+      const placements = entry.placements?.filter((item) => visible.includes(item.editor)) ?? [];
+      const selections = placements.filter((item) => inViewport(item.editor, item.range));
+      const waitingForLayout = placements.some((item) => !item.editor.visibleRanges.length);
+      const windowVisible = !this.controller.hideOffscreenNotes || entry.placements === undefined || selections.length > 0 ||
+        (waitingForLayout && entry.windowVisible !== false);
+      entry.windowVisible = windowVisible;
+      const candidates = selections.length ? selections : placements;
+      const marker = windowVisible ? candidates.find((item) => inViewport(item.editor, item.endpoint.range)) : undefined;
+      const next = marker ?? candidates[0];
       const previous = entry.placement;
       if (previous && previous.editor !== next?.editor && visible.includes(previous.editor)) previous.editor.setDecorations(entry.arrow, []);
-      if (next) {
-        next.signature = JSON.stringify([next.range, next.endpoint.range]);
-        if (previous?.editor !== next.editor || previous.signature !== next.signature) {
-          next.editor.setDecorations(entry.arrow, [{ range: editorRange(next.endpoint.range), hoverMessage: 'CodeNote 笔记关联位置' }]);
-        } else continue;
+      if (next && (previous?.editor !== next.editor || previous.signature !== next.signature)) {
+        next.editor.setDecorations(entry.arrow, [{ range: editorRange(next.endpoint.range), hoverMessage: 'CodeNote 笔记关联位置' }]);
       }
       entry.placement = next;
-      if (previous || next) this.scheduleAnchor();
+      const signature = JSON.stringify([windowVisible, marker?.signature,
+        marker?.editor.visibleRanges.map((range) => [range.start.line, range.end.line])]);
+      if (entry.anchorSignature === signature && entry.anchorEditor === marker?.editor) continue;
+      entry.anchorSignature = signature;
+      entry.anchorEditor = marker?.editor;
+      void this.send('anchor', { key: entry.key, visible: Boolean(marker), windowVisible }).catch(() => {
+        if (entry.anchorSignature === signature) entry.anchorSignature = undefined;
+      });
     }
     const next = this.cards.get(this.active)?.placement;
     if (!next) { this.clearDecorations(); return; }
@@ -208,30 +242,18 @@ class DesktopNotes {
   }
 
   scheduleAnchor(editor) {
-    if (this.disposed || !this.cards.size || (editor && ![...this.cards.values()].some((entry) => entry.placement?.editor === editor))) return;
-    clearTimeout(this.anchorTimer);
+    if (this.disposed || this.anchorTimer || !this.cards.size) return;
+    if (editor && ![...this.cards.values()].some((entry) => entry.placements?.some((item) => item.editor === editor))) return;
     this.anchorTimer = setTimeout(() => {
-      if (this.disposed) return;
-      for (const entry of this.cards.values()) {
-        if (!entry.panel.main) continue;
-        const placement = entry.placement;
-        const line = placement?.endpoint.line;
-        const ranges = placement?.editor.visibleRanges ?? [];
-        const visible = ranges.some((range) => line >= range.start.line && line <= range.end.line);
-        const signature = visible ? JSON.stringify([placement.signature, ranges.map((range) => [range.start.line, range.end.line])]) : '';
-        if (entry.anchorSignature === signature && entry.anchorEditor === placement?.editor) continue;
-        entry.anchorSignature = signature;
-        entry.anchorEditor = placement?.editor;
-        void this.send('anchor', { key: entry.key, visible }).catch(() => { entry.anchorSignature = undefined; });
-      }
-    }, 110);
+      this.anchorTimer = undefined;
+      this.syncViewport();
+    }, 100);
   }
 
   select(key) {
     if (!this.cards.has(key)) return;
     this.active = key;
     this.paint();
-    this.scheduleAnchor();
   }
 
   async close(key, notifyWindow = true) {

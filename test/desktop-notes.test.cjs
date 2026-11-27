@@ -46,7 +46,7 @@ test('the colored native arrow stays at the code tail and scroll notifications d
   let text = 'void open(void) {\n    fcntl(fd, F_GETFD);  \n    fcntl(fd, F_SETFD);\n}\n';
   const document = { version: 1, getText: () => text, uri: { fsPath: path.join(root, file) } };
   const operations = [];
-  const editor = { document, visibleRanges: [{ start: { line: 0 }, end: { line: 3 } }],
+  const editor = { document, visibleRanges: [new vscode.Range(0, 0, 3, 1)],
     setDecorations: (type, ranges) => operations.push({ type, ranges }) };
   vscode.window.activeTextEditor = undefined;
   vscode.window.visibleTextEditors = [editor];
@@ -67,7 +67,7 @@ test('the colored native arrow stays at the code tail and scroll notifications d
   assert.equal(operations.length, 2, 'unchanged decorations are not reapplied');
   for (let index = 0; index < 120; index++) desktop.scheduleAnchor(editor);
   await new Promise((resolve) => setTimeout(resolve, 170));
-  assert.deepEqual(wire, [['codenote.windows.anchor', { key: 'note', visible: true }]], 'a scroll burst sends one visibility update');
+  assert.deepEqual(wire, [['codenote.windows.anchor', { key: 'note', visible: true, windowVisible: true }]], 'a scroll burst sends one visibility update');
   desktop.scheduleAnchor(editor);
   await new Promise((resolve) => setTimeout(resolve, 170));
   assert.equal(wire.length, 1, 'the same visible ranges do not trigger another sample');
@@ -111,30 +111,97 @@ test('refresh bursts coalesce while a floating note operation is pending', async
 });
 
 test('the anchor update includes all visible notes even when only one is selected', async () => {
-  const desktop = new DesktopNotes({});
-  const editor = { visibleRanges: [{ start: { line: 3 }, end: { line: 9 } }] };
+  const desktop = new DesktopNotes({ hideOffscreenNotes: true });
+  const editor = { visibleRanges: [new vscode.Range(3, 0, 9, 12)], setDecorations() {} };
+  vscode.window.visibleTextEditors = [editor];
   const sent = [];
   desktop.send = async (operation, payload) => sent.push([operation, payload]);
   for (const [key, line] of [['orange', 4], ['blue', 7]]) {
-    desktop.cards.set(key, { key, panel: { main: {} }, placement: { editor, endpoint: { line }, signature: key } });
+    const range = new vscode.Range(line, 0, line, 12);
+    desktop.cards.set(key, { key, panel: { main: {} }, placements: [{ editor, range, endpoint: { range }, signature: key }] });
   }
   desktop.active = 'orange';
   desktop.scheduleAnchor(editor);
   await new Promise((resolve) => setTimeout(resolve, 170));
   assert.deepEqual(sent, [
-    ['anchor', { key: 'orange', visible: true }],
-    ['anchor', { key: 'blue', visible: true }]
+    ['anchor', { key: 'orange', visible: true, windowVisible: true }],
+    ['anchor', { key: 'blue', visible: true, windowVisible: true }]
   ]);
   desktop.active = 'blue';
-  editor.visibleRanges = [{ start: { line: 6 }, end: { line: 12 } }];
+  editor.visibleRanges = [new vscode.Range(6, 0, 12, 12)];
   desktop.scheduleAnchor(editor);
   await new Promise((resolve) => setTimeout(resolve, 170));
   assert.deepEqual(sent.slice(2), [
-    ['anchor', { key: 'orange', visible: false }],
-    ['anchor', { key: 'blue', visible: true }]
+    ['anchor', { key: 'orange', visible: false, windowVisible: false }],
+    ['anchor', { key: 'blue', visible: true, windowVisible: true }]
   ]);
   desktop.cards.clear();
   desktop.dispose();
+  vscode.window.visibleTextEditors = [];
+});
+
+test('a float follows the entire selection across split editors, tab changes and a live toggle', () => {
+  const controller = { hideOffscreenNotes: true };
+  const desktop = new DesktopNotes(controller);
+  const root = path.resolve('viewport-workspace');
+  const file = 'long.c';
+  const text = Array.from({ length: 60 }, (_, i) => 'int value_' + i + ';').join('\n');
+  const range = new vscode.Range(5, 0, 13, 0);
+  const location = { file, range, sourceRevision: hash(text) };
+  const document = { version: 1, getText: () => text, uri: { fsPath: path.join(root, file) } };
+  const pane = (first, last) => ({ document, visibleRanges: [new vscode.Range(first, 0, last, 12)], setDecorations() {} });
+  const left = pane(2, 6), right = pane(30, 40);
+  vscode.window.visibleTextEditors = [left, right];
+  vscode.window.activeTextEditor = left;
+  const panel = { main: {}, location: () => location };
+  const entry = { key: 'long', workspace: { root }, panel };
+  desktop.cards.set(entry.key, entry);
+  const updates = [];
+  desktop.send = async (_, payload) => { updates.push([payload.visible, payload.windowVisible]); };
+  desktop.paint();
+  assert.deepEqual(updates, [[true, true]]);
+  left.visibleRanges = [new vscode.Range(13, 0, 20, 12)];
+  right.visibleRanges = [new vscode.Range(12, 0, 15, 12)];
+  desktop.syncViewport();
+  assert.equal(entry.placement.editor, right);
+  assert.deepEqual(updates.at(-1), [false, true], 'the last selected line still shows the note without its arrow');
+  right.visibleRanges = [new vscode.Range(0, 0, 4, 12), new vscode.Range(13, 0, 15, 12)];
+  desktop.syncViewport();
+  assert.deepEqual(updates.at(-1), [false, false], 'a folded gap and a selection ending at column zero have no overlap');
+  controller.hideOffscreenNotes = false;
+  desktop.syncViewport();
+  assert.deepEqual(updates.at(-1), [false, true]);
+  controller.hideOffscreenNotes = true;
+  desktop.syncViewport();
+  assert.deepEqual(updates.at(-1), [false, false]);
+  right.visibleRanges = [new vscode.Range(4, 0, 9, 12)];
+  desktop.syncViewport();
+  assert.equal(entry.placement.editor, right);
+  assert.deepEqual(updates.at(-1), [true, true]);
+  right.visibleRanges = [];
+  desktop.syncViewport();
+  assert.deepEqual(updates.at(-1), [false, true], 'an editor awaiting layout does not hide the note');
+  right.visibleRanges = [new vscode.Range(4, 0, 9, 12)];
+  vscode.window.visibleTextEditors = [];
+  desktop.paint();
+  assert.deepEqual(updates.at(-1), [false, false], 'switching away from the source hides the open note');
+  vscode.window.visibleTextEditors = [left, right];
+  desktop.paint();
+  assert.deepEqual(updates.at(-1), [true, true]);
+  panel.location = () => ({ ...location, range: new vscode.Range(5, 0, 5, 4) });
+  right.visibleRanges = [new vscode.Range(5, 4, 8, 12)];
+  desktop.paint();
+  assert.deepEqual(updates.at(-1), [false, false], 'seeing only the code tail of a wrapped line cannot keep the note open');
+  right.visibleRanges = [new vscode.Range(4, 0, 5, 4)];
+  desktop.syncViewport();
+  assert.deepEqual(updates.at(-1), [false, true], 'the selected part of the wrapped line can be seen without its marker');
+  panel.location = () => ({ file, state: 'review' });
+  desktop.paint();
+  assert.deepEqual(updates.at(-1), [false, true], 'a note with an unresolved source stays available to rebind');
+  desktop.cards.clear();
+  desktop.dispose();
+  vscode.window.visibleTextEditors = [];
+  vscode.window.activeTextEditor = undefined;
 });
 
 test('the same marker shares a pending window and closing it during startup handles both clicks', async () => {

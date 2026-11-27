@@ -26,6 +26,23 @@ namespace CodeNoteWindows {
             }
         }
 
+        private static void CheckViewportVisibility() {
+            using (var note = new NoteWindow(null, "", false))
+            using (var other = new NoteWindow(null, "", false)) {
+                note.Bounds = new Rectangle(220, 140, 470, 330);
+                note.Show();
+                other.Show();
+                var handle = note.Handle;
+                var bounds = Native.Bounds(handle);
+                Native.SetViewportVisibility(handle, IntPtr.Zero, false);
+                Require(!note.IsDisplayed && other.IsDisplayed, "Only the offscreen note should be hidden.");
+                Native.SetViewportVisibility(handle, IntPtr.Zero, true);
+                Require(note.IsDisplayed && handle == note.Handle && Native.Bounds(handle) == bounds,
+                    "Restoring a note must preserve its real window, position and size.");
+            }
+        }
+
+        [STAThread]
         private static void Main() {
             var orange = Color.FromArgb(233, 138, 82);
             var blue = Color.FromArgb(53, 166, 207);
@@ -61,6 +78,8 @@ namespace CodeNoteWindows {
             Require(CodeConnector.Route(new Point(1300, 600), lower, new[] { upper }) == null,
                 "An arrow covered by its own window cannot have a connector.");
             Console.WriteLine("Two note colors and the staggered window routes passed.");
+            CheckViewportVisibility();
+            Console.WriteLine("Viewport hiding and restoring retained the same native window and bounds.");
         }
     }
 }

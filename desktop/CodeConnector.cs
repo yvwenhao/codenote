@@ -34,7 +34,7 @@ namespace CodeNoteWindows {
         }
 
         public async void Tick(IntPtr activeOwner, IEnumerable<NoteWindow> notes) {
-            var matching = notes.Where(note => activeOwner != IntPtr.Zero && note.OwnerCode == activeOwner && note.Visible && note.AnchorVisible)
+            var matching = notes.Where(note => activeOwner != IntPtr.Zero && note.OwnerCode == activeOwner && note.IsDisplayed && note.AnchorVisible)
                 .GroupBy(note => ArrowMarker.RgbOf(note.Accent)).Where(group => group.Count() == 1)
                 .ToDictionary(group => group.Key, group => group.Single().Key);
             Rectangle snapshot = matching.Count == 0 ? Rectangle.Empty : Native.ClientBounds(activeOwner);
@@ -101,7 +101,7 @@ namespace CodeNoteWindows {
 
         public void Relayout(IEnumerable<NoteWindow> notes) {
             if (line.IsDisposed) return;
-            var visible = notes.Where(note => note.Visible && note.IsHandleCreated && note.OwnerCode == owner)
+            var visible = notes.Where(note => note.IsDisplayed && note.OwnerCode == owner)
                 .Select(note => new { Note = note, Bounds = Native.FrameBounds(note.Handle) }).ToArray();
             var strokes = new List<ConnectorStroke>();
             foreach (var window in visible) {

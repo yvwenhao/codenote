@@ -10,7 +10,8 @@ CodeNote 给 C 源码加一层独立的阅读笔记。VS Code、CLI 和 MCP 使�
 4. 每个浮窗的边框与原生编辑器里的行尾箭头用同一种颜色。点击浮窗会高亮它的关联选区。多个浮窗可以同时连到各自的箭头，连线遇到其他浮窗会尝试绕行。箭头被遮住或窗口移到箭头左侧而没有可用路径时，仍可通过颜色辨认位置。
 5. 在浮窗里切换 Markdown 编辑与阅读，可以粘贴截图。编辑框支持 Ctrl+Z 撤销和 Ctrl+Y 重做。表格可横向滚动，带 c 标记的代码块有 C 语法高亮。「插入函数引用」只列出当前笔记选区内的函数。
 6. 在 VS Code 左侧打开 CodeNote 的「浮窗模式」，点击「专注阅读模式」时，所有浮窗正文都切到 Markdown 预览。点回「编辑模式」会恢复各窗口原来的状态和草稿。
-6. 工具栏可以删除选区或函数笔记。删除函数笔记前会列出已检查的库与引用。需要复核的笔记在 CodeNote 笔记库里能找到。
+7. 「浮窗模式」里的「选区滚出时隐藏浮窗」默认开启。只要一个分屏里还看得到关联选区的一部分，笔记就保持显示。整段滚出或切走源码标签页后，浮窗会隐藏，回到选区时恢复原位置、尺寸和草稿。关闭开关会立即显示已隐藏的浮窗。开关按工作区记忆。源码位置需要重新确认时，浮窗会保留，方便复核。
+8. 工具栏可以删除选区或函数笔记。删除函数笔记前会列出已检查的库与引用。需要复核的笔记在 CodeNote 笔记库里能找到。
 
 工作区扩展会在 Windows 浮窗不可用时用侧边笔记编辑器打开，VS Code 的 C 文件保持原生打开方式。
 
@@ -28,7 +29,7 @@ pnpm build
 pnpm test
 pnpm package:windows
 pnpm test:extension
-pnpm exec vsce package --no-dependencies --out dist/codenote-0.4.4.vsix
+pnpm exec vsce package --no-dependencies --out dist/codenote-0.4.5.vsix
 node scripts/package-cli.cjs
 ~~~
 

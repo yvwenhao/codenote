@@ -12,7 +12,8 @@ async function main() {
     const fixture = path.join(area, 'workspace');
     await fs.mkdir(fixture);
     await fs.writeFile(path.join(fixture, 'qspi.c'),
-      '#include <fcntl.h>\nint sample(int fd) {\n    int flags = fcntl(fd, F_GETFD);\n    return fcntl(fd, F_SETFD, flags | FD_CLOEXEC);\n}\n');
+      '#include <fcntl.h>\nint sample(int fd) {\n    int flags = fcntl(fd, F_GETFD);\n    return fcntl(fd, F_SETFD, flags | FD_CLOEXEC);\n}\n' +
+      Array.from({ length: 160 }, (_, i) => '/* scroll test ' + i + ' */').join('\n'));
     const code = process.env.CODENOTE_VSCODE || (process.platform === 'win32'
       ? path.join(process.env.LOCALAPPDATA, 'Programs', 'Microsoft VS Code', 'Code.exe') : 'code');
     const args = [fixture, '--user-data-dir', path.join(area, 'user'), '--extensions-dir', path.join(area, 'extensions'),

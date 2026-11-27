@@ -5,6 +5,14 @@ const fs = require('node:fs/promises');
 const { makeAsset } = require('../src/core/storage.cjs');
 const { codeTail } = require('../src/desktop-notes.cjs');
 
+async function waitUntil(predicate, description) {
+  for (let i = 0; i < 80; i++) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.fail(description);
+}
+
 async function run() {
   const extension = vscode.extensions.getExtension('codenote-local.codenote');
   assert.ok(extension, 'CodeNote is present in the VS Code extension host');
@@ -103,6 +111,41 @@ async function run() {
   assert.equal(snapshots.get(entry.key).main.mode, 'edit');
   assert.equal(snapshots.get(entry.key).main.body, '# 未保存的草稿');
   assert.deepEqual([...controller.desktop.cards.values()], entries, 'switching modes keeps both native windows and their drafts');
+
+  const toggle = controller.modeItems().find((item) => item.command.command === 'codenote.toggleHideOffscreenNotes');
+  assert.equal(toggle.description, '已开启');
+  const visibility = new Map();
+  const bridge = controller.desktop.send.bind(controller.desktop);
+  controller.desktop.send = async (operation, payload) => {
+    const sent = await bridge(operation, payload);
+    if (operation === 'anchor' && sent) visibility.set(payload.key, payload);
+    return sent;
+  };
+  const allVisible = (value) => entries.every((card) => visibility.get(card.key)?.windowVisible === value);
+  editor.revealRange(new vscode.Range(140, 0, 140, 0), vscode.TextEditorRevealType.AtTop);
+  await waitUntil(() => allVisible(false), 'scrolling away hides both notes');
+  await vscode.commands.executeCommand(toggle.command.command);
+  await waitUntil(() => allVisible(true), 'disabling the sidebar switch restores existing windows immediately');
+  assert.equal(controller.context.workspaceState.get('hideOffscreenNotes'), false);
+  assert.equal(controller.modeItems().find((item) => item.command.command === toggle.command.command).description, '已关闭');
+  await vscode.commands.executeCommand(toggle.command.command);
+  await waitUntil(() => allVisible(false), 're-enabling the switch hides both offscreen notes');
+  editor.selection = new vscode.Selection(40, 0, 100, 0);
+  editor.revealRange(new vscode.Range(40, 0, 40, 0), vscode.TextEditorRevealType.AtTop);
+  await vscode.commands.executeCommand('codenote.range');
+  const longNote = [...controller.desktop.cards.values()].find((card) => !entries.includes(card));
+  assert.ok(longNote);
+  editor.revealRange(new vscode.Range(75, 0, 75, 0), vscode.TextEditorRevealType.AtTop);
+  await waitUntil(() => allVisible(false) && visibility.get(longNote.key)?.windowVisible &&
+    !visibility.get(longNote.key).visible, 'only the partly visible long note remains open on screen');
+  await controller.desktop.close(longNote.key);
+  editor.revealRange(new vscode.Range(2, 0, 3, 0), vscode.TextEditorRevealType.AtTop);
+  await waitUntil(() => allVisible(true), 'scrolling back restores the same open notes');
+  controller.desktop.send = bridge;
+  assert.deepEqual([...controller.desktop.cards.values()], entries);
+  assert.equal(panel.main.mode, 'edit');
+  assert.equal(panel.main.body, '# 未保存的草稿');
+  console.log('Scrolling and the sidebar switch hid and restored the two notes with the draft intact.');
 
   await panel.handle({ type: 'edit', key: panel.main.key, body: '本地待合并的草稿。' });
   await workspace.update({ libraryId: saved.libraryId, noteId: saved.id }, {

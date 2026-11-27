@@ -28,6 +28,7 @@ class Controller {
     this.treeEvents = new vscode.EventEmitter();
     this.modeEvents = new vscode.EventEmitter();
     this.focusReading = context.workspaceState.get('focusReading', false);
+    this.hideOffscreenNotes = context.workspaceState.get('hideOffscreenNotes', true);
     this.timer = undefined;
 
     const commands = {
@@ -39,6 +40,7 @@ class Controller {
       review: () => this.pickNote('review'),
       focusReading: () => this.setFocusReading(true),
       editingMode: () => this.setFocusReading(false),
+      toggleHideOffscreenNotes: () => this.toggleHideOffscreenNotes(),
       open: (folder, ref, markerUri) => this.openRef(folder, ref, markerUri),
       refresh: () => this.changed(true)
     };
@@ -77,7 +79,7 @@ class Controller {
       vscode.window.onDidChangeVisibleTextEditors(() => this.desktop.schedulePaint()),
       vscode.window.onDidChangeTextEditorVisibleRanges(({ textEditor }) => this.desktop.scheduleAnchor(textEditor)),
       vscode.workspace.onDidChangeTextDocument(({ document }) => {
-        if (this.desktop.active && vscode.window.visibleTextEditors.some((editor) => editor.document === document)) this.desktop.schedulePaint();
+        if (this.desktop.cards.size && vscode.window.visibleTextEditors.some((editor) => editor.document === document)) this.desktop.schedulePaint();
       }),
       vscode.workspace.onDidChangeWorkspaceFolders(() => this.changed(true)),
       vscode.workspace.onDidSaveTextDocument((doc) => {
@@ -98,7 +100,7 @@ class Controller {
   }
 
   modeItems() {
-    return [
+    const modes = [
       ['编辑模式', false, 'edit', 'codenote.editingMode'],
       ['专注阅读模式', true, 'book', 'codenote.focusReading']
     ].map(([label, reading, icon, command]) => {
@@ -109,6 +111,19 @@ class Controller {
       item.command = { title: label, command };
       return item;
     });
+    const toggle = new vscode.TreeItem('选区滚出时隐藏浮窗');
+    toggle.description = this.hideOffscreenNotes ? '已开启' : '已关闭';
+    toggle.iconPath = new vscode.ThemeIcon(this.hideOffscreenNotes ? 'eye' : 'eye-closed');
+    toggle.tooltip = '点击切换。选区完全滚出时隐藏笔记，滚回任意一行即在原位置显示。';
+    toggle.command = { title: toggle.label, command: 'codenote.toggleHideOffscreenNotes' };
+    return [...modes, toggle];
+  }
+
+  async toggleHideOffscreenNotes() {
+    this.hideOffscreenNotes = !this.hideOffscreenNotes;
+    this.modeEvents.fire();
+    this.desktop.syncViewport();
+    await this.context.workspaceState.update('hideOffscreenNotes', this.hideOffscreenNotes);
   }
 
   async setFocusReading(reading) {

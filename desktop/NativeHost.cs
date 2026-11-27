@@ -112,6 +112,9 @@ namespace CodeNoteWindows {
             } else if (action == "anchor") {
                 object visible;
                 note.AnchorVisible = message.TryGetValue("visible", out visible) && visible is bool && (bool)visible;
+                object windowVisible;
+                if (message.TryGetValue("windowVisible", out windowVisible) && windowVisible is bool)
+                    Native.SetViewportVisibility(note.Handle, note.OwnerCode, (bool)windowVisible);
                 if (note.AnchorVisible) connector.RequestSearch();
                 else connector.Relayout(notes.Values);
             } else if (action == "update") {
@@ -152,7 +155,7 @@ namespace CodeNoteWindows {
             NoteWindow previous;
             if (notes.TryGetValue(key, out previous)) {
                 current = previous;
-                ShowNote(previous);
+                if (previous.IsDisplayed) Native.RaiseWindow(previous.Handle);
                 if (previous.Ready) Write(new { type = "ready", key = key });
                 return;
             }
@@ -232,10 +235,10 @@ namespace CodeNoteWindows {
                 if (note.OwnerCode == IntPtr.Zero && activeCode != IntPtr.Zero) note.Attach(activeCode);
                 if (activeGroup != IntPtr.Zero && note.OwnerCode == activeGroup) {
                     note.Follow(Native.Bounds(activeGroup));
-                    if (editorActivated && note != current && note.Visible) Native.RaiseWindow(note.Handle);
+                    if (editorActivated && note != current && note.IsDisplayed) Native.RaiseWindow(note.Handle);
                 }
             }
-            if (editorActivated && current != null && current.OwnerCode == activeCode && current.Visible) Native.RaiseWindow(current.Handle);
+            if (editorActivated && current != null && current.OwnerCode == activeCode && current.IsDisplayed) Native.RaiseWindow(current.Handle);
             connector.Tick(activeGroup, notes.Values);
             if (editorActivated) connector.Raise();
         }
@@ -266,6 +269,7 @@ namespace CodeNoteWindows {
         public string Key { get; private set; }
         public IntPtr OwnerCode { get; private set; }
         public Color Accent { get; private set; }
+        public bool IsDisplayed { get { return IsHandleCreated && Native.IsWindowVisible(Handle); } }
         public bool AnchorVisible;
         public bool Ready;
 
@@ -435,7 +439,7 @@ namespace CodeNoteWindows {
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int command);
         [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
-        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int limit);
         private delegate bool EnumWindowProc(IntPtr hwnd, IntPtr parameter);
         [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowProc callback, IntPtr parameter);
@@ -545,6 +549,16 @@ namespace CodeNoteWindows {
         public static void RaiseWindow(IntPtr hwnd) {
             const uint noSize = 0x1, noMove = 0x2, noActivate = 0x10, noOwnerZOrder = 0x0200;
             SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, noSize | noMove | noActivate | noOwnerZOrder);
+        }
+
+        public static void SetViewportVisibility(IntPtr hwnd, IntPtr editor, bool visible) {
+            if (IsWindowVisible(hwnd) == visible) return;
+            const uint noSize = 0x1, noMove = 0x2, noZOrder = 0x4, noActivate = 0x10;
+            const uint show = 0x40, hide = 0x80, noOwnerZOrder = 0x0200;
+            uint flags = noSize | noMove | noActivate | noOwnerZOrder | (visible ? show : hide);
+            // A background restore must keep the note behind any app covering the editor.
+            if (!visible || !SameWindow(Foreground(), editor)) flags |= noZOrder;
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, flags);
         }
 
         public static void HideOverlay(IntPtr hwnd) { ShowWindow(hwnd, 0); }
