@@ -29,6 +29,10 @@ namespace CodeNoteWindows {
             if (!probing && attempts == 0 && markers.Count < targets.Count) StartSearch();
         }
 
+        public void Raise() {
+            if (line.IsShowing) Native.RaiseWindow(line.Handle);
+        }
+
         public async void Tick(IntPtr activeOwner, IEnumerable<NoteWindow> notes) {
             var matching = notes.Where(note => activeOwner != IntPtr.Zero && note.OwnerCode == activeOwner && note.Visible && note.AnchorVisible)
                 .GroupBy(note => ArrowMarker.RgbOf(note.Accent)).Where(group => group.Count() == 1)

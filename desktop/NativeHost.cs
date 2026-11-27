@@ -47,6 +47,7 @@ namespace CodeNoteWindows {
         private Task<CoreWebView2Environment> environment;
         private NoteWindow prepared;
         private NoteWindow current;
+        private IntPtr previousForeground;
         private bool quitting;
 
         public FloatHost(string assets, string profile, SynchronizationContext dispatcher, uint codeProcess) {
@@ -143,8 +144,8 @@ namespace CodeNoteWindows {
         }
 
         private static void ShowNote(NoteWindow window) {
-            if (window.Visible) Native.RaiseNote(window.Handle, window.TopMost);
-            else window.Show();
+            if (!window.Visible) window.Show();
+            Native.RaiseWindow(window.Handle);
         }
 
         private async Task Open(string key, string title, string theme, string sourceTitle, string accent) {
@@ -224,12 +225,19 @@ namespace CodeNoteWindows {
                 }
             }
             if (activeGroup != IntPtr.Zero && Native.IsIconic(activeGroup)) activeGroup = IntPtr.Zero;
+            bool editorActivated = activeCode != IntPtr.Zero && activeCode == activeGroup && foreground != previousForeground;
+            previousForeground = foreground;
             foreach (var note in notes.Values) {
                 if (note.OwnerCode != IntPtr.Zero && !Native.IsWindow(note.OwnerCode)) note.Detach();
                 if (note.OwnerCode == IntPtr.Zero && activeCode != IntPtr.Zero) note.Attach(activeCode);
-                if (activeGroup != IntPtr.Zero && note.OwnerCode == activeGroup) note.Follow(Native.Bounds(activeGroup));
+                if (activeGroup != IntPtr.Zero && note.OwnerCode == activeGroup) {
+                    note.Follow(Native.Bounds(activeGroup));
+                    if (editorActivated && note != current && note.Visible) Native.RaiseWindow(note.Handle);
+                }
             }
+            if (editorActivated && current != null && current.OwnerCode == activeCode && current.Visible) Native.RaiseWindow(current.Handle);
             connector.Tick(activeGroup, notes.Values);
+            if (editorActivated) connector.Raise();
         }
 
         private void Quit() {
@@ -289,7 +297,6 @@ namespace CodeNoteWindows {
             Accent = Native.NoteAccent(accent);
             editorBounds = Native.Bounds(owner);
             Text = "CodeNote · " + title;
-            TopMost = owner != IntPtr.Zero;
             ApplyColors();
             if (IsHandleCreated) Native.StyleWindow(Handle, this.theme == "dark", Accent);
             SendTheme();
@@ -369,13 +376,11 @@ namespace CodeNoteWindows {
         public void Attach(IntPtr owner) {
             OwnerCode = owner;
             editorBounds = Native.Bounds(owner);
-            TopMost = true;
         }
 
         public void Detach() {
             OwnerCode = IntPtr.Zero;
             editorBounds = Rectangle.Empty;
-            TopMost = false;
         }
 
         public void Follow(Rectangle bounds) {
@@ -534,12 +539,12 @@ namespace CodeNoteWindows {
 
         public static bool PlaceOverlay(IntPtr hwnd, Rectangle bounds) {
             const uint noActivate = 0x10, show = 0x40, noOwnerZOrder = 0x0200;
-            return SetWindowPos(hwnd, new IntPtr(-1), bounds.X, bounds.Y, bounds.Width, bounds.Height, noActivate | show | noOwnerZOrder);
+            return SetWindowPos(hwnd, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, noActivate | show | noOwnerZOrder);
         }
 
-        public static void RaiseNote(IntPtr hwnd, bool topmost) {
+        public static void RaiseWindow(IntPtr hwnd) {
             const uint noSize = 0x1, noMove = 0x2, noActivate = 0x10, noOwnerZOrder = 0x0200;
-            SetWindowPos(hwnd, topmost ? new IntPtr(-1) : IntPtr.Zero, 0, 0, 0, 0, noSize | noMove | noActivate | noOwnerZOrder);
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, noSize | noMove | noActivate | noOwnerZOrder);
         }
 
         public static void HideOverlay(IntPtr hwnd) { ShowWindow(hwnd, 0); }
