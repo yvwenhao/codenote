@@ -142,9 +142,7 @@ namespace CodeNoteWindows {
             if (window != null) window.CloseCommitted();
         }
 
-        private void ShowNote(NoteWindow window) {
-            var owner = window.OwnerCode;
-            if (owner != IntPtr.Zero && (Native.IsIconic(owner) || !ForegroundGroup(owner))) return;
+        private static void ShowNote(NoteWindow window) {
             if (window.Visible) Native.RaiseNote(window.Handle, window.TopMost);
             else window.Show();
         }
@@ -213,15 +211,6 @@ namespace CodeNoteWindows {
             connector.Relayout(notes.Values);
         }
 
-        private bool ForegroundGroup(IntPtr hwnd) {
-            IntPtr foreground = Native.Foreground();
-            if (Native.SameWindow(foreground, hwnd)) return true;
-            foreach (var note in notes.Values) {
-                if (note.OwnerCode == hwnd && note.IsHandleCreated && Native.SameWindow(foreground, note.Handle)) return true;
-            }
-            return false;
-        }
-
         private void Tick(object sender, EventArgs e) {
             if (quitting || notes.Count == 0) return;
             IntPtr foreground = Native.Root(Native.Foreground());
@@ -234,14 +223,11 @@ namespace CodeNoteWindows {
                     break;
                 }
             }
+            if (activeGroup != IntPtr.Zero && Native.IsIconic(activeGroup)) activeGroup = IntPtr.Zero;
             foreach (var note in notes.Values) {
                 if (note.OwnerCode != IntPtr.Zero && !Native.IsWindow(note.OwnerCode)) note.Detach();
                 if (note.OwnerCode == IntPtr.Zero && activeCode != IntPtr.Zero) note.Attach(activeCode);
-                bool attached = note.OwnerCode != IntPtr.Zero;
-                bool display = !attached || (activeGroup == note.OwnerCode && !Native.IsIconic(note.OwnerCode));
-                if (display && attached) note.Follow(Native.Bounds(note.OwnerCode));
-                if (display && !note.Visible) note.Show();
-                else if (!display && note.Visible) note.Hide();
+                if (activeGroup != IntPtr.Zero && note.OwnerCode == activeGroup) note.Follow(Native.Bounds(activeGroup));
             }
             connector.Tick(activeGroup, notes.Values);
         }
