@@ -16,3 +16,18 @@ test('note preview renders a scrollable table and escaped, syntax-highlighted C 
   assert.match(result, /&lt;fcntl\.h>/);
   assert.doesNotMatch(result, /<script>/);
 });
+
+test('GitHub-style alerts become titled callouts and other quotes stay blockquotes', () => {
+  const body = '> [!WARNING]\n> 参数失败时直接 `continue`。\n\n> [!note]\n>\n> 第二段。\n\n> 普通引用';
+  const result = renderMarkdown(parseMarkdown(body).tokens);
+  assert.match(result, /<div class="markdown-alert markdown-alert-warning" role="note"><p class="markdown-alert-title">警告<\/p>\n<p>参数失败时直接 <code>continue<\/code>。<\/p>\n<\/div>/);
+  assert.match(result, /markdown-alert-note[^]*<p>第二段。<\/p>\n<\/div>/);
+  assert.doesNotMatch(result, /\[!/);
+  assert.match(result, /<blockquote>\n<p>普通引用<\/p>\n<\/blockquote>/);
+});
+
+test('code blocks keep their highlighted pre and gain a language label and copy button', () => {
+  const result = renderMarkdown(parseMarkdown('~~~c\nint a;\n~~~').tokens);
+  assert.match(result, /^<div class="code-block"><pre><code class="language-c"><span class="token keyword">int<\/span>/);
+  assert.match(result, /<span class="code-lang">C<\/span><button type="button" class="code-copy"/);
+});

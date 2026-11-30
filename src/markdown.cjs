@@ -18,6 +18,47 @@ const markdown = new MarkdownIt({
 const escape = markdown.utils.escapeHtml;
 const assetPattern = /^\.\.\/assets\/([0-9a-f]{64}\.(png|jpg|gif|webp))$/;
 const draftPattern = /^codenote:draft\/([0-9a-f-]{36})$/;
+const alertTitles = { note: '说明', tip: '提示', important: '重要', warning: '警告', caution: '当心' };
+
+// GitHub-style alerts: a blockquote whose first line is [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION].
+markdown.core.ruler.after('block', 'codenote_alerts', (state) => {
+  const tokens = state.tokens;
+  for (let index = 0; index + 2 < tokens.length; index++) {
+    const open = tokens[index], paragraph = tokens[index + 1], inline = tokens[index + 2];
+    if (open.type !== 'blockquote_open' || paragraph.type !== 'paragraph_open' || inline.type !== 'inline') continue;
+    const marker = /^\[!(note|tip|important|warning|caution)\][ \t]*(?:\n|$)/i.exec(inline.content);
+    if (!marker) continue;
+    const alert = marker[1].toLowerCase();
+    inline.content = inline.content.slice(marker[0].length);
+    if (!inline.content.trim()) {
+      paragraph.hidden = true;
+      const close = tokens.slice(index + 3).find((token) => token.type === 'paragraph_close' && token.level === paragraph.level);
+      if (close) close.hidden = true;
+    }
+    open.meta = { ...open.meta, alert };
+    const end = tokens.slice(index + 1).find((token) => token.type === 'blockquote_close' && token.level === open.level);
+    if (end) end.meta = { ...end.meta, alert };
+  }
+});
+markdown.renderer.rules.blockquote_open = (tokens, index, options, _env, self) => {
+  const alert = tokens[index].meta?.alert;
+  return alert ? '<div class="markdown-alert markdown-alert-' + alert + '" role="note"><p class="markdown-alert-title">' +
+    alertTitles[alert] + '</p>\n' : self.renderToken(tokens, index, options);
+};
+markdown.renderer.rules.blockquote_close = (tokens, index, options, _env, self) =>
+  tokens[index].meta?.alert ? '</div>\n' : self.renderToken(tokens, index, options);
+
+// Code blocks get a language label and a copy button that appear on hover.
+for (const rule of ['fence', 'code_block']) {
+  const render = markdown.renderer.rules[rule];
+  markdown.renderer.rules[rule] = (tokens, index, options, env, self) => {
+    const language = rule === 'fence' ? tokens[index].info.trim().split(/\s+/)[0].toLowerCase() : '';
+    const label = /^(?:c|c89|c99|c11|c17|c23|h)$/.test(language) ? 'C' : language;
+    return '<div class="code-block">' + render(tokens, index, options, env, self).trimEnd() + '<div class="code-tools">' +
+      (label ? '<span class="code-lang">' + escape(label) + '</span>' : '') +
+      '<button type="button" class="code-copy" title="复制代码">复制</button></div></div>\n';
+  };
+}
 
 markdown.renderer.rules.link_open = (tokens, index, _options, env) => {
   const href = tokens[index].attrGet('href') ?? '';

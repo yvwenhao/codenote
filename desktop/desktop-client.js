@@ -3,6 +3,7 @@
 (() => {
   const bridge = window.chrome.webview;
   let rendered = false;
+  let title;
   window.acquireVsCodeApi = () => ({ postMessage: (message) => bridge.postMessage(message) });
   bridge.addEventListener('message', ({ data }) => {
     if (data.type === 'theme') {
@@ -13,6 +14,11 @@
       return;
     }
     window.dispatchEvent(new MessageEvent('message', { data }));
+    // The drawn window title bar shows the live note title, including unsaved heading edits.
+    if (data.type === 'state' && typeof data.main?.title === 'string' && data.main.title !== title) {
+      title = data.main.title;
+      bridge.postMessage({ type: 'title', title });
+    }
     if (!rendered && data.type === 'state') {
       rendered = true;
       bridge.postMessage({ type: 'rendered' });

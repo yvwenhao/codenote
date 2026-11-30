@@ -1,8 +1,8 @@
 # CodeNote 开发交接
 
-交接日期为 **2026-11-30**。代码仓库在 `D:\CodeNote`，分支为 `main`。最近的版本是 **0.5.0**，重做了笔记界面（见下文“0.5.0 界面”）。窗口层级逻辑仍是 **0.4.6**（提交 `a272cc2`）的实现。用户做这个工具，是为了在阅读别人的 C 工程时，把查到的函数用法和对具体代码的理解写在源码旁边，下次读到同一处就能找回来。
+交接日期为 **2026-11-30**。代码仓库在 `D:\CodeNote`，分支为 `main`。最近的版本是 **0.6.0**。0.5.0 重做了笔记界面，0.6.0 把浮窗的系统标题栏换成自绘标题栏，并增强了 Markdown 渲染（见下文“0.5.0 与 0.6.0 界面”）。窗口归属和层级逻辑仍是 **0.4.6**（提交 `a272cc2`）的实现。用户做这个工具，是为了在阅读别人的 C 工程时，把查到的函数用法和对具体代码的理解写在源码旁边，下次读到同一处就能找回来。
 
-**接手后第一件事是完成真实 SSH 窗口的浮窗验收。** 本机 Windows 浮窗扩展和 `yunji` 工作区扩展目前都装的是 0.4.6，0.5.0 的两个 VSIX 已打包，尚未安装。11 月 27 日的自动化回归已通过，当天的桌面操作在新版现场点击前由用户停止。目前还缺用户日常窗口中实际看见笔记正文的确认。
+**接手后第一件事是完成真实 SSH 窗口的浮窗验收。** 本机 Windows 浮窗扩展和 `yunji` 工作区扩展目前都装的是 0.4.6，0.6.0 的两个 VSIX 已打包，尚未安装。11 月 27 日的自动化回归已通过，当天的桌面操作在新版现场点击前由用户停止。目前还缺用户日常窗口中实际看见笔记正文的确认。
 
 版本提交沿用 @AGENTS.md 中的约定。每次完成一个版本并验证后，使用已配置的 `ywh <2227158009@qq.com>` 提交到本地 Git。当前仓库没有配置 Git 远端。日常操作和安装说明见仓库的 [README.md](README.md)。
 
@@ -25,7 +25,7 @@
 - **每个 `.code_note/` 都按同一规则管理。** 在目标目录执行 `codenote init` 可建库，重复初始化返回原库。新笔记默认就近保存，首次保存且沿途没有库时可在工作区根建库。后加嵌套库时，已有笔记和引用继续按原库 ID 打开。各个 C 子工程可以独立使用 Git，CodeNote 自行检测源码变化。
 - **源码变化和笔记写入冲突分别处理。** 锚点保存相对路径、原选区、原文、前后文和源码摘要。位置移动且匹配可靠时跟随原片段，内容变动、歧义或文件缺失时提供源码差异及手动重新关联。多个候选 C 实现由用户选择。笔记在浮窗编辑期间被另一个客户端更新时，先并排对比磁盘最新版与草稿，再手动合并。
 
-## 0.5.0 界面
+## 0.5.0 与 0.6.0 界面
 
 用户觉得 0.4.x 的界面难看，0.5.0 在不改消息协议和窗口层级的前提下重做了界面。两个扩展分别升级都能互相配合。
 
@@ -36,6 +36,14 @@
 - 侧栏「笔记库」按库 → 源文件 → 笔记分组，显示篇数、行号和待复核数量。CodeLens 保留「工作区库」字样，函数笔记换成函数图标。
 - 行尾箭头只改了头部，改为圆角，箭身 `M9 5h17v6H9Z` 和深蓝凹槽没动。新旧两种造型都在 Edge 里按 1×、1.25×、1.5×、1.75×、2× 缩放和四种编辑器排版栅格化，再交给 `ArrowMarker.FindIn` 识别，两者结果一致。
 
+用户随后指出，想美化的是窗口本身。0.6.0 因此只改了窗口外观，窗口样式和归属代码没有动。
+
+- 浮窗仍用 `SizableToolWindow` 样式，所以工具窗口、Alt+Tab 和窗口归属的行为都不变。`WM_NCCALCSIZE` 让整个窗口都成为客户区，`NoteWindow.OnPaint` 自己画 30px 标题栏、主题色圆点、标题和 1px 主题色边框。标题栏底色是主题色按 15% 混入底色，窗口激活时加深到 24%。`DwmExtendFrameIntoClientArea` 只向底边扩展 1px，用来保住系统阴影。Win11 上由 DWM 自动画圆角。
+- `WM_NCHITTEST` 把标题栏判为拖动区域，四边各 5px 判为缩放区域。双击标题栏照旧关闭；双击边缘的消息被吞掉，避免 Windows 把窗口纵向拉满。
+- 页面会把当前标题回传给宿主：`desktop-client.js` 在状态变化时发送 `{type:'title'}`，宿主据此更新标题栏，编辑 `# 标题` 后标题栏也会跟着变。只在浮窗里加载的 `desktop/window.css` 会隐藏网页头部的大标题，侧边面板照常显示。
+- Markdown 渲染新增 GitHub 风格提示块（`markdown.cjs` 的 core rule `codenote_alerts`）、代码块的语言标签和复制按钮、二级标题前的主题色竖条、无序列表的主题色圆点、外链后的 ↗ 标记，以及中英文自动间距（`text-autospace`）。
+- 动手前在本机 Win10 上比较过 7 种无边框做法。去掉系统边框后，只要不做 1px 的 DWM 扩展，阴影就会消失。最后用一个改名为 `Code.exe` 的模拟编辑器驱动真实的 `CodeNote.Float.exe`，做了端到端截图，并检查了命中测试和双击行为。
+
 ## 代码从哪里读
 
 下表路径相对于 `D:\CodeNote`。Windows 浮窗扩展的 ID 是 `codenote-local.codenote-windows`（本机 UI），工作区扩展是 `codenote-local.codenote`（Remote SSH 时运行在云机）。Windows 本地配置还登记了 0.4.0 的通用工作区扩展，核对 SSH 工程时应查看 **SSH: yunji** 一栏。
@@ -44,7 +52,7 @@
 | --- | --- |
 | 点击源码标记、右键操作、侧栏开关 | `src/extension.cjs` 中的 `Controller`。从 `codeLenses` → `codenote.open` → `openRef` → `openNote` → `openInWindow` 跟踪。命令和视图在根目录 `package.json` 注册。 |
 | 多窗、高亮、选区和分屏 | `src/desktop-notes.cjs` 的 `DesktopNotes.open`、`findPlacements`、`syncViewport`。发给 Windows 的 `anchor` 消息中，`visible` 表示箭头可见，`windowVisible` 表示笔记应显示。选区部分可见时两者可以不同。 |
-| 本机进程与窗口层级 | `desktop/extension.cjs` 接收 `codenote.windows.*` 命令，经标准输入输出传逐行 JSON。`desktop/NativeHost.cs` 管理 WinForms、WebView2 预热和浮窗复用。窗口层级看 `FloatHost.ShowNote`、`Native.SetEditorOwner` 和 `Native.SetViewportVisibility`。 |
+| 本机进程与窗口层级 | `desktop/extension.cjs` 接收 `codenote.windows.*` 命令，经标准输入输出传逐行 JSON。`desktop/NativeHost.cs` 管理 WinForms、WebView2 预热和浮窗复用。窗口层级看 `FloatHost.ShowNote`、`Native.SetEditorOwner` 和 `Native.SetViewportVisibility`。自绘标题栏和边框看 `NoteWindow.OnPaint`、`HitTest` 和 `Native.UseDrawnFrame`。 |
 | 箭头与连线 | `src/note-markers.cjs` 生成带识别特征的彩色 SVG。`desktop/CodeConnector.cs` 中的 `ArrowMarker` 识别行尾箭头，`CodeConnector` 为多个浮窗分别绘线，并尝试绕开其他卡片。修改箭头造型时需要一起核对识别逻辑。 |
 | 草稿、Markdown、引用和复核界面 | `src/panel.cjs` 管理笔记与草稿，`src/markdown.cjs` 用 markdown-it 和 Prism 渲染。`media/panel.js` 处理编辑与撤销，`desktop/desktop-client.js` 对接 WebView2。 |
 | 笔记界面的样式 | `media/panel.css` 由侧边面板和浮窗共用，颜色全部取自 `--cn-*` 变量，侧边面板从 VS Code 主题变量派生。`desktop/window.css` 为浮窗覆盖深浅两套 `--cn-*` 取值。`NativeHost.cs` 的 `SendTheme` 把窗口主题色作为 `accent` 发给页面，写入 `--cn-accent`。 |
@@ -75,11 +83,11 @@ node scripts/package-cli.cjs
 
 | 产物 | 使用位置 |
 | --- | --- |
-| `dist/codenote-windows-0.5.0.vsix` | Windows 本地 VS Code，安装后使用本机 WebView2 Runtime |
-| `dist/codenote-0.5.0.vsix` | 打开 C 工程的 VS Code 工作区，当前是 SSH: yunji |
-| `dist/codenote-cli-0.5.0.tar.gz` | 运行上面最后一条命令生成，解包到能读取 C 工程的机器，包含 CLI、MCP 和 C 解析器 |
+| `dist/codenote-windows-0.6.0.vsix` | Windows 本地 VS Code，安装后使用本机 WebView2 Runtime |
+| `dist/codenote-0.6.0.vsix` | 打开 C 工程的 VS Code 工作区，当前是 SSH: yunji |
+| `dist/codenote-cli-0.6.0.tar.gz` | 运行上面最后一条命令生成，解包到能读取 C 工程的机器，包含 CLI、MCP 和 C 解析器 |
 
-11 月 30 日为 0.5.0 重跑了 17 项 Node 测试、`node scripts/package-windows.cjs --test-connectors`（连线、滚动隐藏和跨进程窗口层级）以及隔离 VS Code 集成测试（`test/vscode.cjs`，新增侧栏分组断言），全部通过。11 月 27 日已通过跨进程窗口层级测试（`test/windows-stacking.cs`）、连线测试（`test/windows-connectors.cs`）和隔离 VS Code 集成测试（`test/vscode.cjs`，覆盖从入口打开、多窗、滚动隐藏和未保存草稿）。集成测试输出应出现 `Two native notes kept their windows and drafts across both panel modes.`。另有 `node scripts/test-ssh.cjs`，会读取真实工程的 C 文件，将写入测试放在云机临时工程内。
+11 月 30 日为 0.6.0 重跑了 19 项 Node 测试、`node scripts/package-windows.cjs --test-connectors`（连线、滚动隐藏和跨进程窗口层级）以及隔离 VS Code 集成测试（`test/vscode.cjs`，新增侧栏分组断言），全部通过。11 月 27 日已通过跨进程窗口层级测试（`test/windows-stacking.cs`）、连线测试（`test/windows-connectors.cs`）和隔离 VS Code 集成测试（`test/vscode.cjs`，覆盖从入口打开、多窗、滚动隐藏和未保存草稿）。集成测试输出应出现 `Two native notes kept their windows and drafts across both panel modes.`。另有 `node scripts/test-ssh.cjs`，会读取真实工程的 C 文件，将写入测试放在云机临时工程内。
 
 ## yunji 上的工程笔记
 
@@ -102,7 +110,7 @@ SSH 别名为 `yunji`，工作区根是 `/home/xinje/ywh/code`。`Component`、`
 
 ~~~powershell
 Set-Location D:\CodeNote
-$release = '0.5.0'
+$release = '0.6.0'
 $noteInstall = "/home/xinje/ywh/tools/codenote/$release"
 $noteCli = "$noteInstall/bin/codenote"
 $projectRoot = '/home/xinje/ywh/code'

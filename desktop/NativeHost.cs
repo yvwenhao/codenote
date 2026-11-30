@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -258,6 +259,10 @@ namespace CodeNoteWindows {
         };
         private WebView2 view;
         private string theme = "dark";
+        private string caption = "CodeNote";
+        private Font captionFont;
+        private int dpi = 96;
+        private bool active;
         private Task app;
         private Rectangle editorBounds;
         private bool closing;
@@ -281,9 +286,11 @@ namespace CodeNoteWindows {
             StartPosition = FormStartPosition.Manual;
             MinimumSize = new Size(290, 200);
             Size = new Size(510, 460);
-            Padding = new Padding(2);
+            DoubleBuffered = true;
+            ResizeRedraw = true;
             Controls.Add(loading);
             Accent = Native.NoteAccent(null);
+            ApplyMetrics();
             ApplyColors();
             Activated += delegate { if (Key != null) host.ActivateNote(this); };
             loading.DoubleClick += delegate { RequestClose(); };
@@ -296,7 +303,7 @@ namespace CodeNoteWindows {
             OwnerCode = owner;
             Accent = Native.NoteAccent(accent);
             editorBounds = Native.Bounds(owner);
-            Text = "CodeNote · " + title;
+            SetCaption(title);
             ApplyColors();
             if (IsHandleCreated) Native.StyleWindow(Handle, this.theme == "dark", Accent);
             SendTheme();
@@ -307,12 +314,40 @@ namespace CodeNoteWindows {
             Location = new Point(x, y);
         }
 
+        // The window keeps its sizable tool-window styles; NoteWindow draws the title bar and border itself.
+        private int Scaled(int value) { return (int)Math.Round(value * dpi / 96.0); }
+        private int TitleHeight { get { return Scaled(30); } }
+        private int ResizeBand { get { return Scaled(5); } }
+        private Color Surface { get { return theme == "light" ? Color.White : Color.FromArgb(28, 29, 32); } }
+        private Color TitleText { get { return theme == "light" ? Color.FromArgb(17, 21, 26) : Color.FromArgb(236, 238, 241); } }
+        private Color MutedText { get { return theme == "light" ? Color.FromArgb(89, 97, 107) : Color.FromArgb(156, 163, 172); } }
+        private Color TitleBar {
+            get { return Native.Blend(Accent, Surface, theme == "light" ? (active ? 0.16 : 0.1) : (active ? 0.24 : 0.15)); }
+        }
+
+        private void SetCaption(string title) {
+            title = (title ?? "").Trim();
+            if (title.Length == 0) return;
+            if (title.Length > 200) title = title.Substring(0, 200);
+            caption = title;
+            Text = "CodeNote · " + title;
+            if (IsHandleCreated) Invalidate(new Rectangle(0, 0, ClientSize.Width, TitleHeight));
+        }
+
+        private void ApplyMetrics() {
+            Padding = new Padding(ResizeBand, TitleHeight, ResizeBand, ResizeBand);
+            if (captionFont != null) captionFont.Dispose();
+            captionFont = new Font("Microsoft YaHei UI", 12f * dpi / 96f, FontStyle.Bold, GraphicsUnit.Pixel);
+            Invalidate();
+        }
+
         private void ApplyColors() {
-            BackColor = Accent;
+            BackColor = Surface;
             // Matches --cn-bg and --cn-muted in window.css so the page appears without a flash.
-            loading.BackColor = theme == "light" ? Color.White : Color.FromArgb(28, 29, 32);
-            if (view != null) view.DefaultBackgroundColor = loading.BackColor;
-            loading.ForeColor = theme == "light" ? Color.FromArgb(89, 97, 107) : Color.FromArgb(156, 163, 172);
+            loading.BackColor = Surface;
+            if (view != null) view.DefaultBackgroundColor = Surface;
+            loading.ForeColor = MutedText;
+            Invalidate();
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -320,7 +355,54 @@ namespace CodeNoteWindows {
         protected override void OnHandleCreated(EventArgs e) {
             base.OnHandleCreated(e);
             if (OwnerCode != IntPtr.Zero) Native.SetEditorOwner(Handle, OwnerCode);
+            dpi = Native.WindowDpi(Handle);
+            ApplyMetrics();
             Native.StyleWindow(Handle, theme == "dark", Accent);
+            Native.UseDrawnFrame(Handle);
+        }
+
+        protected override void OnActivated(EventArgs e) {
+            base.OnActivated(e);
+            active = true;
+            Invalidate(new Rectangle(0, 0, ClientSize.Width, TitleHeight));
+        }
+
+        protected override void OnDeactivate(EventArgs e) {
+            base.OnDeactivate(e);
+            active = false;
+            Invalidate(new Rectangle(0, 0, ClientSize.Width, TitleHeight));
+        }
+
+        protected override void OnPaint(PaintEventArgs e) {
+            base.OnPaint(e);
+            var g = e.Graphics;
+            int width = ClientSize.Width, height = ClientSize.Height, title = TitleHeight;
+            using (var bar = new SolidBrush(TitleBar)) g.FillRectangle(bar, 0, 0, width, title);
+            int mark = Scaled(8), left = Scaled(13);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var dot = new SolidBrush(Accent)) g.FillEllipse(dot, left, (title - mark) / 2f, mark, mark);
+            g.SmoothingMode = SmoothingMode.None;
+            int text = left + mark + Scaled(9);
+            TextRenderer.DrawText(g, caption, captionFont, new Rectangle(text, 0, Math.Max(0, width - text - Scaled(14)), title),
+                active ? TitleText : MutedText, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            using (var border = new Pen(Accent)) g.DrawRectangle(border, 0, 0, width - 1, height - 1);
+        }
+
+        private int HitTest(Point point) {
+            int width = ClientSize.Width, height = ClientSize.Height, band = ResizeBand, corner = Scaled(14), top = Scaled(4);
+            bool left = point.X < band, right = point.X >= width - band, upper = point.Y < top, bottom = point.Y >= height - band;
+            bool nearLeft = point.X < corner, nearRight = point.X >= width - corner;
+            bool nearTop = point.Y < corner, nearBottom = point.Y >= height - corner;
+            if ((upper && nearLeft) || (left && nearTop)) return 13;       // HTTOPLEFT
+            if ((upper && nearRight) || (right && nearTop)) return 14;     // HTTOPRIGHT
+            if ((bottom && nearLeft) || (left && nearBottom)) return 16;   // HTBOTTOMLEFT
+            if ((bottom && nearRight) || (right && nearBottom)) return 17; // HTBOTTOMRIGHT
+            if (left) return 10;
+            if (right) return 11;
+            if (upper) return 12;
+            if (bottom) return 15;
+            return point.Y < TitleHeight ? 2 : 1;                          // HTCAPTION or HTCLIENT
         }
 
         public Task LoadApp(Task<CoreWebView2Environment> environment) {
@@ -360,6 +442,7 @@ namespace CodeNoteWindows {
                 else if (type as string == "rendered") loading.Hide();
                 else if (type as string == "request-close") RequestClose();
                 else if (type as string == "selected") host.ActivateNote(this);
+                else if (type as string == "title") SetCaption(message.TryGetValue("title", out type) ? type as string : null);
                 else host.Message(Key, message);
             };
             core.Navigate("https://codenote.local/note.html");
@@ -408,6 +491,22 @@ namespace CodeNoteWindows {
         }
 
         protected override void WndProc(ref Message message) {
+            const int ncCalcSize = 0x0083, ncHitTest = 0x0084, ncActivate = 0x0086, dpiChanged = 0x02e0;
+            if (message.Msg == ncCalcSize) {
+                // The whole window is client area so the drawn title bar and border replace the system frame.
+                message.Result = IntPtr.Zero;
+                return;
+            }
+            if (message.Msg == ncHitTest) {
+                long point = message.LParam.ToInt64();
+                message.Result = new IntPtr(HitTest(PointToClient(new Point(unchecked((short)point), unchecked((short)(point >> 16))))));
+                return;
+            }
+            if (message.Msg == ncActivate) message.LParam = new IntPtr(-1);
+            if (message.Msg == dpiChanged) {
+                dpi = (int)(message.WParam.ToInt64() & 0xffff);
+                ApplyMetrics();
+            }
             const int showWindow = 0x0018, parentClosing = 1, parentOpening = 3;
             if (message.Msg == showWindow && OwnerCode != IntPtr.Zero &&
                 (message.LParam == new IntPtr(parentClosing) || message.LParam == new IntPtr(parentOpening))) {
@@ -415,9 +514,10 @@ namespace CodeNoteWindows {
                 message.Result = IntPtr.Zero;
                 return;
             }
-            const int captionDoubleClick = 0x00a3, caption = 2;
-            if (message.Msg == captionDoubleClick && message.WParam == new IntPtr(caption)) {
-                RequestClose();
+            const int frameDoubleClick = 0x00a3, captionArea = 2;
+            if (message.Msg == frameDoubleClick) {
+                // Only the title bar closes; a double-click on an edge would otherwise stretch the note to full height.
+                if (message.WParam == new IntPtr(captionArea)) RequestClose();
                 message.Result = IntPtr.Zero;
                 return;
             }
@@ -427,6 +527,11 @@ namespace CodeNoteWindows {
         protected override void OnFormClosing(FormClosingEventArgs e) {
             if (!closing) { e.Cancel = true; RequestClose(); }
             base.OnFormClosing(e);
+        }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing && captionFont != null) captionFont.Dispose();
+            base.Dispose(disposing);
         }
 
         public void CloseCommitted() {
@@ -582,6 +687,11 @@ namespace CodeNoteWindows {
 
         public static void HideOverlay(IntPtr hwnd) { ShowWindow(hwnd, 0); }
 
+        public static Color Blend(Color top, Color bottom, double amount) {
+            return Color.FromArgb((int)Math.Round(bottom.R + (top.R - bottom.R) * amount),
+                (int)Math.Round(bottom.G + (top.G - bottom.G) * amount), (int)Math.Round(bottom.B + (top.B - bottom.B) * amount));
+        }
+
         public static Color NoteAccent(string value) {
             int rgb;
             if (value != null && value.Length == 7 && value[0] == '#' &&
@@ -591,7 +701,26 @@ namespace CodeNoteWindows {
             return Color.FromArgb(53, 166, 207);
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Margins { public int Left, Right, Top, Bottom; }
         [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+        [DllImport("dwmapi.dll")] private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins margins);
+        [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+        public static int WindowDpi(IntPtr hwnd) {
+            try { var value = (int)GetDpiForWindow(hwnd); return value > 0 ? value : 96; }
+            catch (EntryPointNotFoundException) { return 96; }
+        }
+
+        public static void UseDrawnFrame(IntPtr hwnd) {
+            // Extending the frame by one pixel keeps the DWM shadow after the caption is removed.
+            var margins = new Margins { Bottom = 1 };
+            DwmExtendFrameIntoClientArea(hwnd, ref margins);
+            int round = 2; // Rounded corners on Windows 11; Windows 10 ignores the attribute.
+            DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int));
+            const uint noSize = 0x1, noMove = 0x2, noZOrder = 0x4, noActivate = 0x10, frameChanged = 0x20, noOwnerZOrder = 0x0200;
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, noSize | noMove | noZOrder | noActivate | frameChanged | noOwnerZOrder);
+        }
         [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out RectNative value, int size);
 
         public static void StyleWindow(IntPtr hwnd, bool dark, Color color) {

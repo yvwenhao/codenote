@@ -2,7 +2,7 @@
   "name": "codenote",
   "displayName": "CodeNote",
   "publisher": "codenote-local",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "license": "UNLICENSED",
   "description": "在 C 源码旁写、引用和复核笔记。支持本地、SSH、CLI 与 MCP。",
   "icon": "media/extension-icon.png",

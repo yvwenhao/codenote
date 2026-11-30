@@ -514,7 +514,31 @@
     drafts.set(draft.key, draft);
   }
 
+  async function copyCode(control) {
+    const code = control.closest('.code-block')?.querySelector('pre')?.textContent ?? '';
+    try {
+      await navigator.clipboard.writeText(code);
+    } catch {
+      const scratch = element('textarea');
+      scratch.value = code;
+      scratch.style.position = 'fixed';
+      scratch.style.opacity = '0';
+      document.body.append(scratch);
+      scratch.select();
+      document.execCommand('copy');
+      scratch.remove();
+    }
+    control.textContent = '已复制';
+    control.classList.add('done');
+    setTimeout(() => { control.textContent = '复制'; control.classList.remove('done'); }, 1500);
+  }
+
   host.addEventListener('click', (event) => {
+    const copy = event.target.closest('.code-copy');
+    if (copy) {
+      void copyCode(copy);
+      return;
+    }
     const link = event.target.closest('a');
     if (!link) return;
     event.preventDefault();
