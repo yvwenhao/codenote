@@ -36,6 +36,7 @@ class NotePanel {
         retainContextWhenHidden: true,
         localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media'), vscode.Uri.file(workspace.root)]
       });
+    this.panel.iconPath = vscode.Uri.joinPath(context.extensionUri, 'media', 'icon.svg');
     this.panel.webview.html = this.html(context.extensionUri);
     this.panel.webview.onDidReceiveMessage((message) => {
       this.queue = this.queue.then(() => this.handle(message)).catch((error) => this.report(error));
@@ -179,7 +180,8 @@ class NotePanel {
       library, file: location.file,
       anchor: location.range && { file: location.file, range: location.range, sourceRevision: location.sourceRevision },
       line: range ? range.start.line + 1 : undefined,
-      endLine: range ? range.end.line + 1 : undefined,
+      // A selection that stops at column 0 does not include that last line.
+      endLine: range ? range.end.line + (range.end.character === 0 && range.end.line > range.start.line ? 0 : 1) : undefined,
       review: ['review', 'missing'].includes(location.state) ? location.reason : undefined,
       candidates: location.candidates?.length || 0,
       confirmable: Boolean(location.candidate?.text.trim()),
@@ -289,7 +291,7 @@ class NotePanel {
       if (draft.kind === 'function') this.resolveTemporaryLink(draft);
       draft.assets.clear();
       this.controller.changed();
-      this.send({ type: 'notice', message: '已保存到 ' + saved.library.root });
+      this.send({ type: 'notice', message: '已保存到' + (saved.library.root === '.' ? '工作区库' : ' ' + saved.library.root) });
       await this.state();
       return true;
     } catch (error) {

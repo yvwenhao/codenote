@@ -1,74 +1,94 @@
+/* Windows floating note: palette and full-height layout on top of media/panel.css. */
 :root {
   color-scheme: dark;
-  --vscode-font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
-  --vscode-font-size: 13px;
-  --vscode-editor-font-family: Consolas, monospace;
-  --vscode-editor-background: #202123;
-  --vscode-editor-foreground: #e1e5e9;
-  --vscode-descriptionForeground: #aeb7c0;
-  --vscode-panel-border: #444a50;
-  --vscode-input-background: #292b2e;
-  --vscode-input-placeholderForeground: #aeb7c0;
-  --vscode-button-secondaryBackground: #363a40;
-  --vscode-button-secondaryHoverBackground: #474e56;
-  --vscode-button-background: #176a9d;
-  --vscode-button-hoverBackground: #247db1;
-  --vscode-button-foreground: #fff;
-  --vscode-errorForeground: #ffaaa2;
-  --vscode-badge-background: #314857;
-  --vscode-badge-foreground: #dfe6ed;
-  --vscode-editor-inactiveSelectionBackground: #324851;
-  --vscode-textLink-foreground: #93c9f4;
-  --vscode-textCodeBlock-background: #191a1d;
-  --vscode-editorWidget-background: #292b2e;
-  --vscode-list-hoverBackground: #25282b;
-  --vscode-focusBorder: #7db8e4;
-  --vscode-editorWarning-foreground: #dec489;
-  --codenote-token-comment: #98ae8e;
-  --codenote-token-keyword: #8bc1e9;
-  --codenote-token-string: #e5ad90;
-  --codenote-token-function: #e4daab;
-  --codenote-token-number: #bdd3a9;
+  --cn-font: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --cn-mono: Consolas, "Cascadia Mono", "Microsoft YaHei UI", monospace;
+  --cn-bg: #1c1d20;
+  --cn-text: #e1e4e8;
+  --cn-strong: #f4f5f7;
+  --cn-muted: #9ca3ac;
+  --cn-link: #7ab8f5;
+  --cn-focus: #5b9fe3;
+  --cn-accent: #35a6cf;
+  --cn-primary: #2f6fc0;
+  --cn-primary-hover: #3a7dd0;
+  --cn-primary-text: #fff;
+  --cn-danger: #f0857c;
+  --cn-danger-strong: #c4423a;
+  --cn-warning: #e3b863;
+  --cn-success: #6cc495;
+  --cn-info: #7ab8f5;
+  --cn-code-bg: #151619;
+  --cn-input-bg: #17181b;
+  --cn-input-border: #383b41;
+  --cn-menu-bg: #26282c;
+  --cn-toast-bg: #2a2c31;
+  --cn-shadow: 0 10px 28px rgb(0 0 0 / .45), 0 2px 6px rgb(0 0 0 / .3);
+  --cn-pad-x: 16px;
+  --codenote-token-comment: #8b9c86;
+  --codenote-token-keyword: #84b6eb;
+  --codenote-token-macro: #cf9de0;
+  --codenote-token-string: #e3a986;
+  --codenote-token-function: #e2d49c;
+  --codenote-token-number: #b7d39d;
+  --codenote-token-type: #70cfbf;
+  --codenote-token-punctuation: #a9afb7;
 }
 :root.light {
   color-scheme: light;
-  --vscode-editor-background: #fff;
-  --vscode-editor-foreground: #23262b;
-  --vscode-descriptionForeground: #555d66;
-  --vscode-panel-border: #cbd1d7;
-  --vscode-input-background: #f7f8f9;
-  --vscode-input-placeholderForeground: #5e6670;
-  --vscode-button-secondaryBackground: #e9edf1;
-  --vscode-button-secondaryHoverBackground: #dbe3ea;
-  --vscode-errorForeground: #a9221e;
-  --vscode-badge-background: #dbe9f2;
-  --vscode-badge-foreground: #203d53;
-  --vscode-editor-inactiveSelectionBackground: #dfeafa;
-  --vscode-textLink-foreground: #175982;
-  --vscode-textCodeBlock-background: #f3f5f7;
-  --vscode-editorWidget-background: #f1f4f6;
-  --vscode-list-hoverBackground: #f8f9fa;
-  --vscode-focusBorder: #3675a4;
-  --vscode-editorWarning-foreground: #8e5c00;
-  --codenote-token-comment: #52724d;
-  --codenote-token-keyword: #175998;
-  --codenote-token-string: #984822;
-  --codenote-token-function: #755f22;
-  --codenote-token-number: #42652f;
+  --cn-bg: #ffffff;
+  --cn-text: #24292f;
+  --cn-strong: #11151a;
+  --cn-muted: #59616b;
+  --cn-link: #0a62c9;
+  --cn-focus: #2f7ad8;
+  --cn-primary: #0f6cbd;
+  --cn-primary-hover: #115ea3;
+  --cn-danger: #c93c37;
+  --cn-danger-strong: #c42b1c;
+  --cn-warning: #a26700;
+  --cn-success: #1f8a4c;
+  --cn-info: #0a62c9;
+  --cn-code-bg: #f6f8fa;
+  --cn-input-bg: #fbfbfc;
+  --cn-input-border: #ccd1d8;
+  --cn-menu-bg: #ffffff;
+  --cn-toast-bg: #ffffff;
+  --cn-shadow: 0 10px 28px rgb(15 23 42 / .15), 0 2px 6px rgb(15 23 42 / .08);
+  --codenote-token-comment: #5d7a57;
+  --codenote-token-keyword: #0b55b8;
+  --codenote-token-macro: #8e3a97;
+  --codenote-token-string: #a3412a;
+  --codenote-token-function: #795400;
+  --codenote-token-number: #1f7340;
+  --codenote-token-type: #116b74;
+  --codenote-token-punctuation: #57606a;
 }
-html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: var(--vscode-editor-background); }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: var(--cn-bg); }
 #notebook { display: flex; flex-direction: column; width: 100%; height: 100%; max-width: none; margin: 0; padding: 0; }
-#notice { flex: none; padding: 7px 14px; border-bottom: 1px solid var(--vscode-panel-border); }
-#workspace { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; }
-#workspace > .document { display: flex; flex: 1 0 auto; flex-direction: column; min-width: 0; padding: 15px 16px 16px; }
-#workspace > .document > .field { display: flex; flex: 1 0 0px; flex-direction: column; gap: 6px; min-width: 0; min-height: 154px; }
+#workspace { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; scroll-padding-top: 52px; }
+#workspace > .document { display: flex; flex: 1 0 auto; flex-direction: column; min-width: 0; padding: 12px var(--cn-pad-x) 16px; }
+#workspace > .document > .field { display: flex; flex: 1 0 0px; flex-direction: column; gap: 6px; min-width: 0; min-height: 160px; }
 #workspace > .document > .field > textarea { flex: 1 1 0px; height: 0; min-height: 125px; resize: none; }
 #workspace > .document > .markdown { flex: 1 0 auto; min-width: 0; }
-.heading { gap: 6px; margin-bottom: 10px; }
-.heading h1 { font-size: 20px; line-height: 1.3; }
-.toolbar { margin-bottom: 12px; padding-bottom: 7px; column-gap: 10px; }
-.deletion { margin: 12px 16px 0; }
+#workspace[data-focus-reading="true"] > .document { padding-top: 16px; }
+.heading .title { font-size: 17px; }
+[data-kind="function"] > .heading .title { font-size: 15.5px; }
+.markdown { font-size: 13px; }
+#workspace[data-focus-reading="true"] .document > .markdown { font-size: 13.5px; }
+.deletion { margin: 12px var(--cn-pad-x) 0; }
+
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cn-text) 22%, transparent) padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--cn-text) 34%, transparent); }
+textarea::-webkit-scrollbar-thumb { border-width: 3px; }
+
 @media (max-width: 360px) {
-  #workspace > .document { padding: 12px; }
-  .deletion { margin: 8px 12px 0; }
+  :root { --cn-pad-x: 12px; }
+  .deletion { margin-top: 8px; }
 }

@@ -60,7 +60,7 @@ async function main() {
     return;
   }
   await fs.copyFile(path.join(root, 'desktop', 'extension.cjs'), path.join(stage, 'extension.cjs'));
-  for (const [dir, filename] of [['desktop','note.html'],['desktop','desktop-client.js'],['desktop','window.css'],['media','panel.js'],['media','panel.css']]) {
+  for (const [dir, filename] of [['desktop','note.html'],['desktop','desktop-client.js'],['desktop','window.css'],['media','panel.js'],['media','panel.css'],['media','extension-icon.png']]) {
     await fs.copyFile(path.join(root, dir, filename), path.join(media, filename));
   }
   const commands = ['prepare', 'open', 'update', 'anchor', 'close'].map((name) => ({
@@ -68,7 +68,7 @@ async function main() {
   }));
   const manifest = {
     name: 'codenote-windows', displayName: 'CodeNote Windows 浮窗', publisher: 'codenote-local', version,
-    description: '在 Windows 上为 CodeNote 显示独立的可拖动笔记浮窗。',
+    description: '在 Windows 上为 CodeNote 显示独立的可拖动笔记浮窗。', icon: 'media/extension-icon.png',
     files: ['extension.cjs', 'README.md', 'media/**', 'native/CodeNote.Float.exe', 'native/Microsoft.Web.WebView2.*.dll', 'native/WebView2Loader.dll', 'native/WebView2-LICENSE.txt'],
     api: 'none', engines: { vscode: '^1.100.0' }, main: './extension.cjs', extensionKind: ['ui'],
     activationEvents: commands.map((item) => 'onCommand:' + item.command),

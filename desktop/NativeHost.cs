@@ -252,7 +252,10 @@ namespace CodeNoteWindows {
     internal sealed class NoteWindow : Form {
         private readonly FloatHost host;
         private readonly string assets;
-        private readonly Label loading = new Label { Dock = DockStyle.Fill, Text = "正在载入笔记…", TextAlign = ContentAlignment.MiddleCenter };
+        private readonly Label loading = new Label {
+            Dock = DockStyle.Fill, Text = "正在载入笔记…", TextAlign = ContentAlignment.MiddleCenter,
+            Font = new Font("Microsoft YaHei UI", 9.5f)
+        };
         private WebView2 view;
         private string theme = "dark";
         private Task app;
@@ -306,9 +309,10 @@ namespace CodeNoteWindows {
 
         private void ApplyColors() {
             BackColor = Accent;
-            loading.BackColor = theme == "light" ? Color.White : Color.FromArgb(32, 33, 35);
+            // Matches --cn-bg and --cn-muted in window.css so the page appears without a flash.
+            loading.BackColor = theme == "light" ? Color.White : Color.FromArgb(28, 29, 32);
             if (view != null) view.DefaultBackgroundColor = loading.BackColor;
-            loading.ForeColor = theme == "light" ? Color.FromArgb(85, 93, 102) : Color.FromArgb(174, 183, 192);
+            loading.ForeColor = theme == "light" ? Color.FromArgb(89, 97, 107) : Color.FromArgb(156, 163, 172);
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -365,7 +369,10 @@ namespace CodeNoteWindows {
             SendTheme();
         }
 
-        private void SendTheme() { Post("{\"type\":\"theme\",\"theme\":\"" + theme + "\"}"); }
+        private void SendTheme() {
+            Post("{\"type\":\"theme\",\"theme\":\"" + theme + "\",\"accent\":\"" +
+                string.Format("#{0:x2}{1:x2}{2:x2}", Accent.R, Accent.G, Accent.B) + "\"}");
+        }
 
         public void Post(string message) {
             if (Ready && !IsDisposed && view.CoreWebView2 != null) view.CoreWebView2.PostWebMessageAsJson(message);

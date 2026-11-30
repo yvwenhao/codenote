@@ -1,6 +1,41 @@
 /* CodeNote Webview client. I/O and Markdown rendering run in the extension host. */
 (() => {
   'use strict';
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  // 16 × 16 stroke icons drawn for CodeNote; colour follows the surrounding text.
+  const ICONS = {
+    read: 'M8 4.3C6.8 3.5 5.1 3.1 2.5 3.1v9.5c2.6 0 4.3.4 5.5 1.2 1.2-.8 2.9-1.2 5.5-1.2V3.1c-2.6 0-4.3.4-5.5 1.2zM8 4.3v9.5',
+    edit: 'M10.9 2.6a1.35 1.35 0 0 1 1.9 0l.6.6a1.35 1.35 0 0 1 0 1.9L6.1 12.4 2.9 13.1l.7-3.2zM9.8 3.7l2.5 2.5',
+    link: 'M6.6 9.4l2.8-2.8M7.5 4.7l.9-.9a2.6 2.6 0 0 1 3.7 3.7l-.9.9M8.5 11.3l-.9.9a2.6 2.6 0 0 1-3.7-3.7l.9-.9',
+    save: 'M3 2.6h8.1l2.3 2.3v8.5H3zM5.4 2.6v2.9h4.4V2.6M5 13.4V9.6h6v3.8',
+    more: 'M3.4 8h.01M8 8h.01M12.6 8h.01',
+    trash: 'M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4.2 4.4l.6 8.7h6.4l.6-8.7M6.8 6.9v3.8M9.2 6.9v3.8',
+    move: 'M2.6 8h8.2M8.2 5.2 11 8l-2.8 2.8M13.4 3v10',
+    file: 'M4 1.9h4.9l3.1 3.1v9.1H4zM8.9 1.9V5H12',
+    library: 'M2 4.3c0-.6.4-1 1-1h3.2l1.4 1.5H13c.6 0 1 .4 1 1v5.9c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z',
+    check: 'M3.3 8.4l2.9 2.9 6.5-6.6',
+    warning: 'M8 2.4l6.1 10.9H1.9zM8 6.6v3M8 11.4v.01',
+    error: 'M8 1.9a6.1 6.1 0 1 0 0 12.2A6.1 6.1 0 0 0 8 1.9zM5.9 5.9l4.2 4.2M10.1 5.9l-4.2 4.2',
+    info: 'M8 1.9a6.1 6.1 0 1 0 0 12.2A6.1 6.1 0 0 0 8 1.9zM8 7.3v3.8M8 4.9v.01',
+    diff: 'M2.6 2.6h4.3v10.8H2.6zM9.1 2.6h4.3v10.8H9.1zM4.75 6.3v2.6M3.45 7.6h2.6M10.1 7.6h2.3',
+    list: 'M6 4.2h7.4M6 8h7.4M6 11.8h7.4M2.8 4.2h.01M2.8 8h.01M2.8 11.8h.01',
+    target: 'M8 3.1a4.9 4.9 0 1 0 0 9.8 4.9 4.9 0 0 0 0-9.8zM8 1.2v2.6M8 12.2v2.6M1.2 8h2.6M12.2 8h2.6',
+    collapse: 'M4 10l4-4 4 4',
+    note: 'M4.4 1.9h5l3.1 3.1v9.1H4.4zM9.4 1.9V5h3.1M6.5 8h3.9M6.5 10.6h3.9'
+  };
+
+  function icon(name) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('class', 'icon icon-' + name);
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    const shape = document.createElementNS(SVG_NS, 'path');
+    shape.setAttribute('d', ICONS[name]);
+    svg.append(shape);
+    return svg;
+  }
+
   function createSurface(host, notice, send) {
   const positions = new Map();
   const insertedAt = new Map();
@@ -26,20 +61,62 @@
     send({ type, ...details });
   }
 
-  function button(label, action, className) {
-    const control = element('button', label, className);
+  function button(label, action, className, iconName) {
+    const control = element('button', undefined, className);
     control.type = 'button';
+    if (iconName) control.append(icon(iconName));
+    if (label) control.append(element('span', label, 'label'));
     control.addEventListener('click', action);
     return control;
   }
 
-  function action(draft, label, type, extra, className) {
-    return button(label, () => post(type, { key: draft.key, ...extra }), className);
+  function action(draft, label, type, extra, className, iconName) {
+    return button(label, () => post(type, { key: draft.key, ...extra }), className, iconName);
+  }
+
+  function menu(entries) {
+    const wrap = element('div', undefined, 'menu');
+    const trigger = button('', () => setOpen(!wrap.classList.contains('open')), 'ghost icon-only menu-trigger', 'more');
+    trigger.title = '更多操作';
+    trigger.setAttribute('aria-label', '更多操作');
+    trigger.setAttribute('aria-haspopup', 'menu');
+    trigger.setAttribute('aria-expanded', 'false');
+    const list = element('div', undefined, 'menu-list');
+    list.setAttribute('role', 'menu');
+    list.hidden = true;
+    const items = entries.map((entry) => {
+      const item = button(entry.label, () => { setOpen(false); entry.run(); }, 'menu-item' + (entry.danger ? ' danger' : ''), entry.icon);
+      item.setAttribute('role', 'menuitem');
+      return item;
+    });
+    list.append(...items);
+    function setOpen(open) {
+      wrap.classList.toggle('open', open);
+      list.hidden = !open;
+      trigger.setAttribute('aria-expanded', String(open));
+      if (open) items[0]?.focus();
+    }
+    wrap.addEventListener('keydown', (event) => {
+      if (!wrap.classList.contains('open')) return;
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setOpen(false);
+        trigger.focus();
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const index = items.indexOf(document.activeElement);
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        items[(index + step + items.length) % items.length]?.focus();
+      }
+    });
+    wrap.dismiss = () => setOpen(false);
+    wrap.append(trigger, list);
+    return wrap;
   }
 
   function notify(message, error) {
     clearTimeout(noticeTimer);
-    notice.textContent = message;
+    notice.replaceChildren(icon(error ? 'error' : 'check'), element('span', message, 'notice-text'));
     notice.hidden = false;
     notice.classList.toggle('error', Boolean(error));
     noticeTimer = setTimeout(() => { notice.hidden = true; }, error ? 11000 : 4200);
@@ -109,13 +186,14 @@
   }
 
   function fieldFor(draft) {
-    const label = element('label', draft.kind === 'range' ? '选区笔记正文' : '函数笔记正文', 'field');
+    const label = element('label', undefined, 'field');
     const field = element('textarea');
     field.value = draft.body;
     field.spellcheck = false;
     field.dataset.key = draft.key;
     field.maxLength = 2_000_000;
     field.rows = draft.kind === 'range' ? 12 : 8;
+    field.setAttribute('aria-label', draft.kind === 'range' ? '选区笔记正文' : '函数笔记正文');
     field.placeholder = draft.kind === 'range' ? '写下这几行在这里做了什么' : '写下函数用法、参数和示例';
     for (const event of ['select', 'click', 'keyup', 'blur']) field.addEventListener(event, () => cursor(field, draft.key));
     let before;
@@ -149,126 +227,180 @@
       insertedAt.set(draft.key, positions.get(draft.key));
       post('paste-image', { key: draft.key, data: await encode(image) });
     });
-    label.append(field);
+    const hint = element('span', undefined, 'field-hint');
+    const save = element('span');
+    save.append(element('kbd', 'Ctrl+S'), ' 保存');
+    hint.append(element('span', '支持 Markdown'), element('span', '可粘贴截图'), save);
+    label.append(field, hint);
     editors.set(draft.key, field);
     return label;
   }
 
+  function callout(tone, title, text, iconName, tag = 'div') {
+    const box = element(tag, undefined, 'callout ' + tone);
+    const head = element('div', undefined, 'callout-title');
+    head.append(icon(iconName), element('strong', title));
+    box.append(head);
+    if (text) box.append(element('p', text, 'callout-text'));
+    return box;
+  }
+
   function conflictView(draft) {
-    const conflict = element('div', undefined, 'callout conflict');
-    conflict.append(element('p', draft.conflict.reason));
+    const conflict = callout('warning conflict', '磁盘上有更新的版本', draft.conflict.reason, 'warning');
     const sides = element('div', undefined, 'comparison');
-    for (const [title, text] of [['磁盘最新版', draft.conflict.latest], ['当前草稿', draft.body]]) {
-      const side = element('div', undefined, 'comparison-side');
-      side.append(element('h3', title), element('pre', text));
-      sides.append(side);
+    for (const [title, text, side] of [['磁盘最新版', draft.conflict.latest, 'disk'], ['当前草稿', draft.body, 'draft']]) {
+      const pane = element('div', undefined, 'comparison-side ' + side);
+      pane.append(element('h3', title), element('pre', text));
+      sides.append(pane);
     }
     conflict.append(sides);
     const actions = element('div', undefined, 'actions');
-    actions.append(action(draft, '打开差异', 'diff-note'));
-    if (draft.mode === 'edit') actions.append(action(draft, '保存手动合并结果', 'saveMerged', {}, 'primary'));
-    else actions.append(action(draft, '编辑合并结果', 'mode', { mode: 'edit' }, 'primary'));
+    actions.append(action(draft, '打开差异', 'diff-note', {}, 'secondary', 'diff'));
+    if (draft.mode === 'edit') actions.append(action(draft, '保存手动合并结果', 'saveMerged', {}, 'primary', 'save'));
+    else actions.append(action(draft, '编辑合并结果', 'mode', { mode: 'edit' }, 'primary', 'edit'));
     conflict.append(actions);
     return conflict;
   }
 
   function reviewView(draft) {
-    const box = element('div', undefined, 'callout');
-    box.append(element('p', draft.sourceConflict || '待复核 · ' + draft.review));
+    const box = callout('warning review', '待复核', draft.sourceConflict || draft.review, 'warning');
     const actions = element('div', undefined, 'actions');
-    if (draft.stored) actions.append(action(draft, '查看源码差异', 'diff-source'));
-    if (draft.confirmable) actions.append(action(draft, '确认候选位置', 'rebind', { candidate: true }));
-    if (draft.candidates) actions.append(action(draft, '选择候选', 'pick-candidate'));
-    actions.append(action(draft, '用当前源码选区重新关联', 'rebind'));
+    if (draft.stored) actions.append(action(draft, '查看源码差异', 'diff-source', {}, 'secondary', 'diff'));
+    if (draft.confirmable) actions.append(action(draft, '确认候选位置', 'rebind', { candidate: true }, 'primary', 'check'));
+    if (draft.candidates) actions.append(action(draft, '选择候选', 'pick-candidate', {}, 'secondary', 'list'));
+    actions.append(action(draft, '用当前源码选区重新关联', 'rebind', {}, 'secondary', 'target'));
     box.append(actions);
     return box;
+  }
+
+  function sameTitle(heading, title) {
+    const clean = (text) => String(text ?? '').replace(/[`*_~\\]/g, '').replace(/\s+/g, ' ').trim();
+    return clean(heading) !== '' && clean(heading) === clean(title);
   }
 
   function preview(draft, reading) {
     const article = element('article', undefined, 'markdown');
     article.dataset.previewKey = draft.key;
-    if (draft.html && draft.body.trim()) article.innerHTML = draft.html;
-    else if (!reading) {
-      article.append(element('p', draft.kind === 'function' ? '暂无函数笔记。' : '还没有笔记正文。', 'muted'));
-      article.append(action(draft, '开始写', 'mode', { mode: 'edit' }, 'secondary'));
+    if (draft.html && draft.body.trim()) {
+      article.innerHTML = draft.html;
+      // The header already shows the note title, so a matching first heading is hidden outside focus reading.
+      const first = article.firstElementChild;
+      if (first?.tagName === 'H1' && sameTitle(first.textContent, draft.title)) first.classList.add('duplicate-title');
+    } else if (!reading) {
+      const empty = element('div', undefined, 'empty-state');
+      empty.append(icon('note'), element('p', draft.kind === 'function' ? '暂无函数笔记。' : '还没有笔记正文。', 'empty-title'),
+        element('p', draft.kind === 'function' ? '记下函数用法、参数和示例，各处引用都能读到同一份。' : '写下这几行代码在这里做了什么。', 'muted'),
+        action(draft, '开始写', 'mode', { mode: 'edit' }, 'primary', 'edit'));
+      article.append(empty);
+    } else {
+      article.append(element('p', '这篇笔记还没有正文。', 'muted empty-reading'));
     }
     return article;
+  }
+
+  function locationButton(draft) {
+    const file = String(draft.file ?? '');
+    const cut = Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1;
+    const lines = draft.line ? draft.line + (draft.endLine > draft.line ? '–' + draft.endLine : '') : '';
+    const control = action(draft, '', 'locate', {}, 'location', 'file');
+    const where = element('span', undefined, 'path');
+    if (cut) where.append(element('span', file.slice(0, cut), 'dir'));
+    where.append(element('span', file.slice(cut), 'name'));
+    control.append(where);
+    if (lines) control.append(element('span', lines, 'lines'));
+    control.title = file + (lines ? ' · 第 ' + lines + ' 行' : '') + '\n点击定位到源码';
+    return control;
+  }
+
+  function metadata(draft) {
+    const meta = element('div', undefined, 'metadata');
+    const scope = element('span', undefined, 'scope ' + draft.kind);
+    scope.append(element('span', undefined, 'scope-mark'), element('span', draft.kind === 'range' ? '选区笔记' : '函数笔记'));
+    const library = element('span', undefined, 'library');
+    library.append(icon('library'), element('span', draft.library === '.' ? '工作区库' : draft.library));
+    library.title = '笔记库 · ' + (draft.library === '.' ? '工作区根目录' : draft.library);
+    meta.append(scope, locationButton(draft), library);
+    return meta;
   }
 
   function drawEditor(draft, inline = false) {
     const section = element('section', undefined, inline ? 'inline-note' : 'document');
     section.dataset.key = draft.key;
+    section.dataset.kind = draft.kind;
     if (state.focusReading) {
       section.append(preview(draft, true));
       return section;
     }
     const heading = element('header', undefined, 'heading');
-    const meta = element('div', undefined, 'metadata');
-    meta.append(element('span', draft.kind === 'range' ? '选区笔记' : '函数笔记', 'scope ' + draft.kind),
-      element('span', draft.library === '.' ? '工作区库' : draft.library, 'muted'));
-    heading.append(meta, element(inline ? 'h3' : 'h1', draft.title));
-    const location = draft.file + (draft.line ? ':' + draft.line + (draft.endLine > draft.line ? '–' + draft.endLine : '') : '');
-    heading.append(action(draft, location, 'locate', {}, 'location'));
-    if (inline) heading.append(button('收起', () => post('collapse'), 'collapse'));
+    heading.append(metadata(draft), element(inline ? 'h3' : 'h1', draft.title, 'title'));
+    if (inline) heading.append(button('收起', () => post('collapse'), 'ghost collapse', 'collapse'));
     section.append(heading);
 
     const toolbar = element('div', undefined, 'toolbar');
     const modes = element('div', undefined, 'actions');
-    for (const [label, mode] of [['阅读', 'read'], ['Markdown 编辑', 'edit']]) {
-      const control = action(draft, label, 'mode', { mode }, 'mode');
+    const segmented = element('div', undefined, 'segmented');
+    segmented.setAttribute('role', 'group');
+    segmented.setAttribute('aria-label', '显示方式');
+    for (const [label, mode, hint] of [['阅读', 'read', '阅读渲染后的笔记'], ['编辑', 'edit', 'Markdown 编辑']]) {
+      const control = action(draft, label, 'mode', { mode }, 'mode', mode);
       control.setAttribute('aria-pressed', String(draft.mode === mode));
-      modes.append(control);
+      control.title = hint;
+      segmented.append(control);
     }
+    modes.append(segmented);
     if (draft.kind === 'range' && draft.mode === 'edit') {
-      modes.append(button('插入函数引用', () => {
+      const insert = button('插入函数引用', () => {
         cursor(editors.get(draft.key), draft.key);
         insertedAt.set(draft.key, positions.get(draft.key));
         post('insert-reference', { key: draft.key });
-      }, 'secondary'));
+      }, 'ghost insert-reference', 'link');
+      insert.title = '在光标处插入这段选区里的函数笔记';
+      modes.append(insert);
     }
     const controls = element('div', undefined, 'actions');
-    const status = element('span', draft.dirty ? '未保存' : '', 'save-state muted');
+    const status = element('span', draft.dirty ? '未保存' : '', 'save-state');
     status.setAttribute('aria-live', 'polite');
     controls.append(status);
-    if (draft.mode === 'edit' || draft.dirty) controls.append(action(draft, '保存', 'save', {}, 'primary'));
-    if (draft.stored && !draft.empty) controls.append(action(draft, '删除笔记', 'delete', {}, 'danger'));
+    if (draft.mode === 'edit' || draft.dirty) {
+      const save = action(draft, '保存', 'save', {}, 'primary', 'save');
+      save.title = '保存（Ctrl+S）';
+      controls.append(save);
+    }
+    const manage = [];
+    if (draft.stored && !draft.dirty && !draft.empty) manage.push({ label: '迁移到其他笔记库', icon: 'move', run: () => post('move', { key: draft.key }) });
+    if (draft.stored && !draft.empty) manage.push({ label: '删除笔记', icon: 'trash', danger: true, run: () => post('delete', { key: draft.key }) });
+    if (manage.length) controls.append(menu(manage));
     toolbar.append(modes, controls);
     section.append(toolbar);
     if (draft.conflict) section.append(conflictView(draft));
     if (draft.sourceConflict || draft.review) section.append(reviewView(draft));
     section.append(draft.mode === 'edit' ? fieldFor(draft) : preview(draft, false));
-    if (draft.stored && !draft.dirty && !draft.empty) {
-      const manage = element('details', undefined, 'management');
-      manage.append(element('summary', '管理笔记'));
-      const actions = element('div', undefined, 'actions');
-      actions.append(action(draft, '迁移到其他笔记库', 'move'));
-      manage.append(actions);
-      section.append(manage);
-    }
     return section;
   }
 
   function deletionView(report) {
-    const box = element('aside', undefined, 'callout deletion');
-    box.setAttribute('role', 'dialog');
     const functionNote = report.kind === 'function';
+    const box = callout('danger deletion', functionNote ? '删除函数笔记' : '删除选区笔记', undefined, 'trash', 'aside');
+    box.setAttribute('role', 'dialog');
     box.setAttribute('aria-label', functionNote ? '删除函数笔记前检查引用' : '删除选区笔记');
-    box.append(element('h2', functionNote ? '删除函数笔记' : '删除选区笔记'));
-    box.append(element('p', report.title));
+    box.append(element('p', report.title, 'subject'));
     if (report.hasDraft) box.append(element('p', '当前有未保存的正文，确认删除会一起移除。', 'muted'));
     if (functionNote) {
-      box.append(element('p', '已检查的笔记库 · ' + (report.libraries.map((library) => library.root).join('、') || '无')));
+      box.append(element('p', '已检查的笔记库 · ' + (report.libraries.map((library) => library.root).join('、') || '无'), 'muted'));
       box.append(element('p', report.references.length ? '点击可查看引用位置。' : '在本次检查范围内没有发现正文引用。'));
       if (report.issues.length) box.append(element('p', '部分库或文件无法读取。', 'muted'));
     } else box.append(element('p', '删除这篇笔记及其选区关联。'));
     const links = element('div', undefined, 'reference-list');
     for (const ref of report.references ?? []) {
-      links.append(button(ref.title + ' · ' + ref.file + ' · 正文 ' + ref.line + ' 行', () => post('open-ref-note', ref)));
+      const item = button('', () => post('open-ref-note', ref), 'reference', 'link');
+      item.append(element('span', ref.title, 'reference-title'), element('span', ref.file + ' · 正文第 ' + ref.line + ' 行', 'reference-meta'));
+      links.append(item);
     }
+    if (links.childElementCount) box.append(links);
     const actions = element('div', undefined, 'actions');
-    actions.append(button('确认删除', () => post('delete-confirm', { key: report.key }), 'danger'),
-      button('取消', () => post('cancel', { key: report.key })));
-    box.append(links, actions);
+    actions.append(button('确认删除', () => post('delete-confirm', { key: report.key }), 'danger-solid', 'trash'),
+      button('取消', () => post('cancel', { key: report.key }), 'secondary'));
+    box.append(actions);
     return box;
   }
 
@@ -324,8 +456,10 @@
     if (state.child?.note) inlineSection(main, state.child.marker, drawEditor(state.child.note, true));
     if (state.child?.unavailable) unavailable = { marker: state.child.marker, message: state.child.unavailable };
     if (unavailable && !state.focusReading) {
-      const missing = element('div', undefined, 'callout inline-note');
-      missing.append(element('p', unavailable.message), button('收起', () => post('collapse')));
+      const missing = callout('info inline-missing', '无法展开函数笔记', unavailable.message, 'info');
+      const actions = element('div', undefined, 'actions');
+      actions.append(button('收起', () => post('collapse'), 'secondary', 'collapse'));
+      missing.append(actions);
       inlineSection(main, unavailable.marker, missing);
     }
     host.replaceChildren(main);
@@ -386,6 +520,14 @@
     event.preventDefault();
     if (link.dataset.reference) post('reference', { href: link.dataset.reference, marker: link.dataset.marker });
     if (link.dataset.external) post('external', { href: link.dataset.external });
+  });
+  // An open menu closes when the pointer goes elsewhere.
+  document.addEventListener('pointerdown', (event) => {
+    for (const open of host.querySelectorAll('.menu.open')) if (!open.contains(event.target)) open.dismiss();
+  }, true);
+  notice.addEventListener('click', () => {
+    clearTimeout(noticeTimer);
+    notice.hidden = true;
   });
   function receive(data) {
     switch (data.type) {

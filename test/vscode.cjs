@@ -65,6 +65,13 @@ async function run() {
   await panel.handle({ type: 'save', key: panel.main.key });
   const saved = panel.main.note;
   assert.match(saved.body, /^# 两行选区/);
+  const [libraryNode] = await controller.treeChildren();
+  assert.match(libraryNode.description, /^\d+ 篇/);
+  const fileNode = (await controller.treeChildren(libraryNode)).find((item) => item.label === 'qspi.c');
+  assert.ok(fileNode, 'the sidebar groups notes under their C source file');
+  const noteNode = (await controller.treeChildren(fileNode)).find((item) => item.label === '两行选区');
+  assert.equal(noteNode?.command.command, 'codenote.open');
+  assert.equal(noteNode.description, '第 3–4 行');
   const startingPaint = controller.desktop.painted;
   for (let i = 0; i < 24; i++) {
     controller.desktop.select(entry.key);

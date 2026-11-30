@@ -3,7 +3,7 @@
 const vscode = require('vscode');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { Workspace, cFile, refOf } = require('./core/workspace.cjs');
+const { Workspace, cFile, refOf, refKey } = require('./core/workspace.cjs');
 const { CodeNoteError, hash, normalize, offsetAt, linesOf } = require('./core/anchors.cjs');
 const { relative, within, isInside } = require('./core/storage.cjs');
 const { definitionTarget, occurrenceView } = require('./core/c-source.cjs');
@@ -15,6 +15,15 @@ const plainRange = (range) => ({ start: plainPosition(range.start), end: plainPo
 const editorRange = (range) => new vscode.Range(
   range.start.line, range.start.character, range.end.line, range.end.character
 );
+const needsReview = (note) => ['review', 'missing'].includes(note.source.state);
+const libraryName = (root) => root === '.' ? '工作区库' : root;
+
+function lineSpan(range) {
+  if (!range) return '';
+  const start = range.start.line + 1;
+  const end = range.end.line + (range.end.character === 0 && range.end.line > range.start.line ? 0 : 1);
+  return end > start ? start + '–' + end : String(start);
+}
 
 class Controller {
   constructor(context) {
@@ -101,13 +110,15 @@ class Controller {
 
   modeItems() {
     const modes = [
-      ['编辑模式', false, 'edit', 'codenote.editingMode'],
-      ['专注阅读模式', true, 'book', 'codenote.focusReading']
-    ].map(([label, reading, icon, command]) => {
+      ['编辑模式', false, 'codenote.editingMode', '浮窗显示工具栏，可以在阅读和 Markdown 编辑之间切换。'],
+      ['专注阅读模式', true, 'codenote.focusReading', '所有浮窗只显示渲染后的正文。切回编辑模式会恢复各窗口原来的状态和草稿。']
+    ].map(([label, reading, command, tooltip]) => {
       const item = new vscode.TreeItem(label);
       const selected = reading === this.focusReading;
       item.description = selected ? '当前' : undefined;
-      item.iconPath = new vscode.ThemeIcon(selected ? 'check' : icon);
+      item.iconPath = selected ? new vscode.ThemeIcon('pass-filled', new vscode.ThemeColor('textLink.foreground')) :
+        new vscode.ThemeIcon('circle-large-outline');
+      item.tooltip = tooltip;
       item.command = { title: label, command };
       return item;
     });
@@ -250,7 +261,11 @@ class Controller {
 
   async chooseExisting(notes, title) {
     if (!notes.length) return undefined;
-    const items = notes.map((note) => ({ label: note.title, description: note.library.root, detail: note.source.file, note }));
+    const items = notes.map((note) => ({
+      label: (needsReview(note) ? '$(warning) ' : note.kind === 'function' ? '$(symbol-function) ' : '$(note) ') + note.title,
+      description: libraryName(note.library.root),
+      detail: note.source.file + (note.source.range ? ' · 第 ' + lineSpan(note.source.range) + ' 行' : ''), note
+    }));
     return (await vscode.window.showQuickPick(items, { title, matchOnDetail: true }))?.note;
   }
 
@@ -261,7 +276,7 @@ class Controller {
     const available = new Set([nearest, '.', ...libraries.filter((library) => isInside(within(workspace.root, library.root), normalized))
       .map((library) => library.root)]);
     const items = [...available].map((directory) => ({
-      label: directory === '.' ? '工作区根目录' : directory,
+      label: '$(library) ' + (directory === '.' ? '工作区根目录' : directory),
       description: directory === nearest ? '最近的库' : '',
       detail: path.join(workspace.root, directory, '.code_note'), directory
     }));
@@ -285,9 +300,9 @@ class Controller {
       target = found.candidates[0];
     } else {
       const choices = [
-        ...existing.map((note) => ({ label: '使用已有 · ' + note.title, detail: note.source.file + ' · ' + note.library.root, note })),
+        ...existing.map((note) => ({ label: '$(references) 使用已有 · ' + note.title, detail: note.source.file + ' · ' + libraryName(note.library.root), note })),
         ...found.candidates.map((candidate) => ({
-          label: candidate.schema === 'manual' ? '手动为 ' + candidate.name + '() 建笔记' : '使用 ' + candidate.name + '() 的这个定义',
+          label: candidate.schema === 'manual' ? '$(add) 手动为 ' + candidate.name + '() 建笔记' : '$(symbol-function) 使用 ' + candidate.name + '() 的这个定义',
           detail: candidate.file + ':' + (candidate.range.start.line + 1), target: candidate
         }))
       ];
@@ -330,7 +345,7 @@ class Controller {
       return undefined;
     }
     const items = functions.map((item) => ({
-      label: item.name + '()',
+      label: '$(symbol-function) ' + item.name + '()',
       description: item.count > 1 ? '选区内 ' + item.count + ' 次调用' :
         { definition: '定义', declaration: '声明', call: '调用' }[item.kind],
       detail: item.file + ':' + (item.range.start.line + 1),
@@ -371,7 +386,7 @@ class Controller {
     const source = draft.note?.source;
     if (!source?.candidates.length) return;
     const picked = await vscode.window.showQuickPick(source.candidates.map((item) => ({
-      label: source.file + ':' + (item.range.start.line + 1), detail: item.text.split('\n')[0], item
+      label: '$(location) ' + source.file + ':' + (item.range.start.line + 1), detail: item.text.split('\n')[0], item
     })), { title: '选择原代码现在的位置' });
     if (!picked) return;
     const old = source.candidate;
@@ -421,8 +436,8 @@ class Controller {
       const { notes } = await workspace.list({ file: document.uri.fsPath });
       if (token?.isCancellationRequested) return [];
       const lenses = notes.filter((note) => note.source.range).map((note) => new vscode.CodeLens(editorRange(note.source.range), {
-        title: '$(note) ' + note.title + ' · ' + (note.library.root === '.' ? '工作区库' : note.library.root),
-        tooltip: '打开 CodeNote 笔记',
+        title: (note.kind === 'function' ? '$(symbol-function) ' : '$(note) ') + note.title + ' · ' + libraryName(note.library.root),
+        tooltip: '打开 CodeNote ' + (note.kind === 'function' ? '函数笔记' : '选区笔记') + ' · 第 ' + lineSpan(note.source.range) + ' 行',
         command: 'codenote.open', arguments: [folder.uri, refOf(note), document.uri]
       }));
       if (lenses.length) this.desktop.prepare();
@@ -439,30 +454,79 @@ class Controller {
         const { libraries } = await workspace.listLibraries();
         const { notes, issues } = await workspace.list();
         for (const library of libraries) {
-          const label = library.root === '.' ? folder.name : library.root;
-          const node = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.Expanded);
-          node.description = '.code_note';
-          node.iconPath = new vscode.ThemeIcon('library');
-          node.children = notes.filter((note) => note.libraryId === library.id).map((note) => {
-            const child = new vscode.TreeItem(note.title, vscode.TreeItemCollapsibleState.None);
-            const pending = ['review', 'missing'].includes(note.source.state);
-            child.description = pending ? '待复核 · ' + note.source.file : note.source.file;
-            child.tooltip = note.source.reason || note.source.file;
-            child.iconPath = new vscode.ThemeIcon(pending ? 'warning' : note.kind === 'function' ? 'symbol-method' : 'note');
-            child.command = { command: 'codenote.open', title: '打开笔记', arguments: [folder.uri, refOf(note)] };
-            return child;
-          });
-          result.push(node);
+          result.push(this.libraryNode(folder, workspace, library, notes.filter((note) => note.libraryId === library.id)));
         }
         for (const issue of issues.slice(0, 10)) {
           const node = new vscode.TreeItem(issue.message);
           node.description = issue.path || issue.noteId;
-          node.iconPath = new vscode.ThemeIcon('warning');
+          node.iconPath = new vscode.ThemeIcon('warning', new vscode.ThemeColor('list.warningForeground'));
           result.push(node);
         }
       }
       return result;
-    } catch (error) { return [new vscode.TreeItem(error.message)]; }
+    } catch (error) {
+      const node = new vscode.TreeItem(error.message);
+      node.iconPath = new vscode.ThemeIcon('error', new vscode.ThemeColor('list.errorForeground'));
+      return [node];
+    }
+  }
+
+  libraryNode(folder, workspace, library, notes) {
+    const scope = folder.uri.toString() + '|' + library.id;
+    const node = new vscode.TreeItem(library.root === '.' ? folder.name : library.root, vscode.TreeItemCollapsibleState.Expanded);
+    const pending = notes.filter(needsReview).length;
+    node.id = 'library|' + scope;
+    node.description = notes.length + ' 篇' + (pending ? ' · ' + pending + ' 待复核' : '');
+    node.tooltip = library.path || path.join(workspace.root, library.root, '.code_note');
+    node.iconPath = new vscode.ThemeIcon('library');
+    const files = new Map();
+    for (const note of notes) {
+      const file = note.source.file ?? '';
+      if (!files.has(file)) files.set(file, []);
+      files.get(file).push(note);
+    }
+    node.children = [...files].sort(([a], [b]) => a.localeCompare(b)).map(([file, entries]) => {
+      const normalized = file.replaceAll('\\', '/');
+      const fileNode = new vscode.TreeItem(path.posix.basename(normalized) || file, vscode.TreeItemCollapsibleState.Expanded);
+      const directory = path.posix.dirname(normalized);
+      fileNode.id = 'file|' + scope + '|' + file;
+      fileNode.description = (directory === '.' ? '' : directory + ' · ') + entries.length + ' 篇';
+      fileNode.tooltip = file;
+      fileNode.iconPath = vscode.ThemeIcon.File;
+      try { fileNode.resourceUri = vscode.Uri.file(within(workspace.root, file)); }
+      catch { fileNode.iconPath = new vscode.ThemeIcon('file-code'); }
+      const line = (note) => (note.source.range ?? note.anchor?.range)?.start.line ?? Number.MAX_SAFE_INTEGER;
+      fileNode.children = entries.sort((a, b) => line(a) - line(b) || a.title.localeCompare(b.title))
+        .map((note) => this.noteNode(folder, note));
+      return fileNode;
+    });
+    return node;
+  }
+
+  noteNode(folder, note) {
+    const pending = needsReview(note);
+    const range = note.source.range ?? note.anchor?.range;
+    const child = new vscode.TreeItem(note.title, vscode.TreeItemCollapsibleState.None);
+    child.id = 'note|' + folder.uri.toString() + '|' + refKey(refOf(note));
+    child.description = (pending ? '待复核' + (range ? ' · ' : '') : '') + (range ? '第 ' + lineSpan(range) + ' 行' : '');
+    child.iconPath = pending ? new vscode.ThemeIcon('warning', new vscode.ThemeColor('list.warningForeground')) :
+      note.kind === 'function' ? new vscode.ThemeIcon('symbol-function', new vscode.ThemeColor('symbolIcon.functionForeground')) :
+        new vscode.ThemeIcon('note');
+    const tooltip = new vscode.MarkdownString(undefined, true);
+    tooltip.appendMarkdown('**');
+    tooltip.appendText(note.title);
+    tooltip.appendMarkdown('**\n\n' + (note.kind === 'function' ? '$(symbol-function) 函数笔记' : '$(note) 选区笔记') + ' · ');
+    tooltip.appendText(libraryName(note.library.root));
+    tooltip.appendMarkdown('\n\n$(file) ');
+    tooltip.appendText(note.source.file + (range ? ' · 第 ' + lineSpan(range) + ' 行' : ''));
+    if (pending) {
+      tooltip.appendMarkdown('\n\n$(warning) ');
+      tooltip.appendText('待复核 · ' + (note.source.reason || '源码位置需要确认'));
+    }
+    child.tooltip = tooltip;
+    child.contextValue = note.kind === 'function' ? 'codenote.functionNote' : 'codenote.rangeNote';
+    child.command = { command: 'codenote.open', title: '打开笔记', arguments: [folder.uri, refOf(note)] };
+    return child;
   }
 
   changed(invalidate = false) {

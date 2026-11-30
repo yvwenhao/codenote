@@ -2,9 +2,10 @@
   "name": "codenote",
   "displayName": "CodeNote",
   "publisher": "codenote-local",
-  "version": "0.4.6",
+  "version": "0.5.0",
   "license": "UNLICENSED",
   "description": "在 C 源码旁写、引用和复核笔记。支持本地、SSH、CLI 与 MCP。",
+  "icon": "media/extension-icon.png",
   "categories": [
     "Other"
   ],
@@ -36,27 +37,32 @@
       {
         "command": "codenote.init",
         "title": "初始化 CodeNote 库",
-        "category": "CodeNote"
+        "category": "CodeNote",
+        "icon": "$(new-folder)"
       },
       {
         "command": "codenote.range",
         "title": "添加或打开选区笔记",
-        "category": "CodeNote"
+        "category": "CodeNote",
+        "icon": "$(note)"
       },
       {
         "command": "codenote.function",
         "title": "添加或查看函数笔记",
-        "category": "CodeNote"
+        "category": "CodeNote",
+        "icon": "$(symbol-function)"
       },
       {
         "command": "codenote.browse",
         "title": "查看笔记库",
-        "category": "CodeNote"
+        "category": "CodeNote",
+        "icon": "$(library)"
       },
       {
         "command": "codenote.review",
         "title": "查看待复核笔记",
-        "category": "CodeNote"
+        "category": "CodeNote",
+        "icon": "$(checklist)"
       },
       {
         "command": "codenote.open",
@@ -66,22 +72,26 @@
       {
         "command": "codenote.refresh",
         "title": "刷新笔记库",
-        "category": "CodeNote"
+        "category": "CodeNote",
+        "icon": "$(refresh)"
       },
       {
         "command": "codenote.focusReading",
         "title": "专注阅读模式",
-        "category": "CodeNote"
+        "category": "CodeNote",
+        "icon": "$(book)"
       },
       {
         "command": "codenote.editingMode",
         "title": "编辑模式",
-        "category": "CodeNote"
+        "category": "CodeNote",
+        "icon": "$(edit)"
       },
       {
         "command": "codenote.toggleHideOffscreenNotes",
         "title": "切换选区滚出时隐藏浮窗",
-        "category": "CodeNote"
+        "category": "CodeNote",
+        "icon": "$(eye)"
       }
     ],
     "menus": {
@@ -141,7 +151,7 @@
     "viewsWelcome": [
       {
         "view": "codenote.notes",
-        "contents": "从 C 代码选区或函数开始写笔记。\n[初始化 CodeNote 库](command:codenote.init)"
+        "contents": "在 C 源码里选中几行，右键选择「添加或打开选区笔记」；选中函数名后右键，可以写函数笔记。\n[初始化 CodeNote 库](command:codenote.init)"
       }
     ]
   },
